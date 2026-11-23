@@ -169,7 +169,7 @@ hl.window_rule {
   match = {
     title = "(.*Private Browsing)",
   },
-  no_screen_share = 1,
+  tag = "+noscreenshare",
 }
 
 hl.window_rule {
@@ -177,7 +177,7 @@ hl.window_rule {
   match = {
     title = "(.*porn.*)",
   },
-  no_screen_share = 1,
+  tag = "+noscreenshare",
 }
 
 hl.window_rule {
@@ -185,8 +185,35 @@ hl.window_rule {
   match = {
     class = "(.*Tor Browser)",
   },
-  no_screen_share = 1,
+  tag = "+noscreenshare",
 }
+
+hl.window_rule {
+  name = "noscreenshare_tag",
+  match = {
+    tag = "noscreenshare",
+  },
+  no_screen_share = 1,
+  border_size = 2,
+  border_color = "rgb(e06c75)",
+}
+
+-- Enabled only while a screen share runs, so the windows viewers can't see
+-- also look faded to you.
+local sharing_dim = hl.window_rule {
+  name = "noscreenshare_sharing",
+  match = {
+    tag = "noscreenshare",
+  },
+  opacity = "0.5 override 0.5 override",
+}
+sharing_dim:set_enabled(false)
+
+local active_shares = {}
+hl.on("screenshare.state", function(active, kind, source)
+  active_shares[tostring(kind) .. ":" .. tostring(source)] = active or nil
+  sharing_dim:set_enabled(next(active_shares) ~= nil)
+end)
 
 
 hl.layer_rule {

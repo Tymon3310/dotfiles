@@ -38,6 +38,21 @@ local function toggle_btop_special()
     end
 end
 
+-- Window rules set the tag as "noscreenshare*", which the plain tag toggle
+-- can't remove (it adds a second, manual tag instead); clear_tags can.
+local function toggle_noscreenshare()
+    local window = hl.get_active_window()
+    if not window then return end
+    local tags = type(window.tags) == "table" and window.tags or { window.tags }
+    for _, tag in ipairs(tags) do
+        if tag:match("^noscreenshare%*?$") then
+            hl.dispatch(hl.dsp.window.clear_tags({ window = window }))
+            return
+        end
+    end
+    hl.dispatch(hl.dsp.window.tag({ tag = "+noscreenshare", window = window }))
+end
+
 -- The Bitwarden browser popup gets its final title only after it opens, so a
 -- window rule can't catch it. Place it once; later title changes leave it be.
 local BITWARDEN_POPUP = "Extension: (Bitwarden Password Manager)"
@@ -66,4 +81,5 @@ end)
 
 return {
     toggle_btop_special = toggle_btop_special,
+    toggle_noscreenshare = toggle_noscreenshare,
 }
