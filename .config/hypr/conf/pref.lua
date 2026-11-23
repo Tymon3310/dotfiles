@@ -4,7 +4,7 @@
 -- instances). See the helper for details.
 local QS_IPC = os.getenv("HOME") .. "/.config/quickshell/scripts/qs-ipc.sh"
 
-return {
+local pref = {
     TERM = "kitty",
     HEADLESS = "kitty -c ~/.config/kitty/headless.conf --class headless -e",
     BTOP = "kitty --class btop --config ~/.config/kitty/headless.conf -e btop",
@@ -19,3 +19,17 @@ return {
     CLIP = "vicinae vicinae://launch/clipboard/history",
     LAUNCHER = "vicinae toggle"
 }
+
+-- Per-machine overrides, gitignored: conf/pref.local.lua returning e.g.
+-- { BROWSER = "firefox" }. Loaded here rather than in custom.lua because the
+-- other modules read these values before custom.lua runs.
+local local_path = os.getenv("HOME") .. "/.config/hypr/conf/pref.local.lua"
+local local_file = io.open(local_path, "r")
+if local_file then
+    io.close(local_file)
+    for key, value in pairs(dofile(local_path)) do
+        pref[key] = value
+    end
+end
+
+return pref
