@@ -12,6 +12,8 @@ Row {
 
     Item {
         id: mediaThumb
+        // No player, no thumbnail: the row starts at the clock.
+        visible: MediaService.available
         width: IslandMetrics.artSize
         height: IslandMetrics.artSize
         anchors.verticalCenter: parent.verticalCenter

@@ -127,7 +127,8 @@ Item {
                     Text {
                         anchors.centerIn: parent
                         visible: !MediaService.available || MediaService.artUrl === ""
-                        text: "󰝚"
+                        // With no player this half is the volume control.
+                        text: MediaService.available ? "󰝚" : AudioService.icon
                         font.family: Theme.fontMono
                         font.pixelSize: 14
                         color: Theme.accent

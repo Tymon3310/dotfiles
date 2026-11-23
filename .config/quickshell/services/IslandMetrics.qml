@@ -60,8 +60,9 @@ QtObject {
         : (AgentService.count > 1 ? 30 : 22) + (AgentService.needsAttention ? 6 : 0)
     readonly property real privacyWidth: PrivacyService.active ? (PrivacyService.cameraActive && PrivacyService.micActive ? 22 : 12) : 0
 
-    readonly property real rowWidth: root.artSize + Math.ceil(root.clockMetrics.advanceWidth)
-        + Math.ceil(root.dividerMetrics.advanceWidth) + Math.ceil(root.dateMetrics.advanceWidth) + 3 * root.spacing
+    readonly property real rowWidth: Math.ceil(root.clockMetrics.advanceWidth)
+        + Math.ceil(root.dividerMetrics.advanceWidth) + Math.ceil(root.dateMetrics.advanceWidth) + 2 * root.spacing
+        + (MediaService.available ? root.artSize + root.spacing : 0)
         + (root.songWidth > 0 ? root.songWidth + root.spacing : 0)
         + (root.spectrumWidth > 0 ? root.spectrumWidth + root.spacing : 0)
         + (root.agentWidth > 0 ? root.agentWidth + root.spacing : 0)

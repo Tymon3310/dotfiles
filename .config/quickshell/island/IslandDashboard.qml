@@ -23,10 +23,16 @@ GridLayout {
     // Three agent rows; more scroll.
     readonly property int agentHeight: 178
 
-    readonly property int boardWidth: root.leftWidth + root.middleWidth + root.rightWidth + 2 * root.gap
+    // With no player the media column goes away: the link card moves under
+    // the audio card and the calendar gives up that height, so the board only
+    // loses width. IslandBar sizes the island from the same rule.
+    readonly property bool showMedia: MediaService.available
+    readonly property int boardWidth: root.showMedia
+        ? root.leftWidth + root.middleWidth + root.rightWidth + 2 * root.gap
+        : root.leftWidth + root.rightWidth + root.gap
     readonly property int boardHeight: root.firstHeight + root.secondHeight + root.thirdHeight + 2 * root.gap
 
-    columns: 3
+    columns: root.showMedia ? 3 : 2
 
     // Agents card shown while any agent session is open, idle ones included.
     // Collapsing waits a while, so a session restarting or a gap between
@@ -55,12 +61,13 @@ GridLayout {
         Layout.row: 0
         Layout.column: 0
         Layout.preferredWidth: root.leftWidth
-        Layout.preferredHeight: root.firstHeight
+        Layout.preferredHeight: root.showMedia ? root.firstHeight : root.firstHeight - root.gap - root.secondHeight
     }
 
     // The whole column: lyrics need the height.
     MediaCard {
         id: mediaCard
+        visible: root.showMedia
         Layout.row: 0
         Layout.column: 1
         Layout.preferredWidth: root.middleWidth
@@ -72,8 +79,8 @@ GridLayout {
     // slides away and the notification list grows into its space.
     ColumnLayout {
         Layout.row: 0
-        Layout.column: 2
-        Layout.rowSpan: 2
+        Layout.column: root.showMedia ? 2 : 1
+        Layout.rowSpan: root.showMedia ? 2 : 3
         Layout.preferredWidth: root.rightWidth
         Layout.preferredHeight: root.firstHeight + root.gap + root.secondHeight
         spacing: 0
@@ -129,26 +136,26 @@ GridLayout {
     // Wired only: throughput and pings instead of the Wi-Fi detail.
     LinkCard {
         id: linkCard
-        Layout.row: 1
-        Layout.column: 1
-        Layout.preferredWidth: root.middleWidth
+        Layout.row: root.showMedia ? 1 : 2
+        Layout.column: root.showMedia ? 1 : 0
+        Layout.preferredWidth: root.showMedia ? root.middleWidth : root.leftWidth
         Layout.preferredHeight: root.secondHeight
     }
 
 
     SystemCard {
         id: systemCard
-        Layout.row: 2
+        Layout.row: root.showMedia ? 2 : 3
         Layout.column: 0
-        Layout.columnSpan: 2
-        Layout.preferredWidth: root.leftWidth + root.gap + root.middleWidth
+        Layout.columnSpan: root.showMedia ? 2 : 1
+        Layout.preferredWidth: root.showMedia ? root.leftWidth + root.gap + root.middleWidth : root.leftWidth
         Layout.preferredHeight: root.thirdHeight
     }
 
     SessionPanel {
         id: sessionPanel
-        Layout.row: 2
-        Layout.column: 2
+        Layout.row: root.showMedia ? 2 : 3
+        Layout.column: root.showMedia ? 2 : 1
         Layout.preferredWidth: root.rightWidth
         Layout.preferredHeight: root.thirdHeight
         onClosed: root.closed()

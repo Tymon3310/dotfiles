@@ -120,7 +120,8 @@ PanelWindow {
         case "session":
             return Qt.size(560, 100)
         case "dashboard":
-            return Qt.size(1084, 724)
+            // Narrower without a player: IslandDashboard drops its media column.
+            return Qt.size(MediaService.available ? 1084 : 692, 724)
         }
         return Qt.size(0, 0)
     }
