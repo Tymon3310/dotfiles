@@ -33,6 +33,11 @@ plugins=(
 autoload -Uz add-zsh-hook
 autoload -U colors && colors
 fpath=($HOME/.zfunc $fpath)
+# zsh-autocomplete keeps helper functions in Completions/, which it only adds
+# to fpath when sourced, after Oh My Zsh has already run compinit. Add it
+# first so compinit registers them (otherwise every keypress errors with
+# "command not found: _autocomplete__...").
+fpath=(${ZSH_CUSTOM:-$ZSH/custom}/plugins/zsh-autocomplete/Completions $fpath)
 export ZSH_COMPDUMP="$_zsh_cache/.zcompdump-$HOST-$ZSH_VERSION"
 # install.sh updates Oh My Zsh, so skip its own update check, and skip the
 # completion-dir permission audit (single-user machine).
