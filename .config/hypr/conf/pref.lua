@@ -17,7 +17,10 @@ local pref = {
     CALCULATOR = "qalculate-qt",
     EMOJI_PICKER = "vicinae vicinae://launch/core/search-emojis",
     CLIP = "vicinae vicinae://launch/clipboard/history",
-    LAUNCHER = "vicinae toggle"
+    LAUNCHER = "vicinae toggle",
+    -- Monitors that each get their own block of workspaces (1-20, 21-40...),
+    -- in block order. A monitor missing here gets no workspaces of its own.
+    MONITOR_ORDER = { "DP-1", "DP-2", "HDMI-A-1" },
 }
 
 -- Per-machine overrides, gitignored: conf/pref.local.lua returning e.g.

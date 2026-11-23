@@ -9,7 +9,9 @@ hl.config({
     }
 })
 
-local split_workspaces = { per_monitor = 20, monitor_order = { "DP-1", "DP-2", "HDMI-A-1" } }
+local pref = require("conf.pref")
+
+local split_workspaces = { per_monitor = 20, monitor_order = pref.MONITOR_ORDER }
 local per_monitor = split_workspaces.per_monitor
 local monitor_slots = {}
 
