@@ -262,7 +262,13 @@ def locks_main():
                 leds = has_leds(devices)
                 last_scan_time = now
 
-            r, _, _ = select.select(devices, [], [], 0.1) if devices else ([], [], [])
+            if devices:
+                r, _, _ = select.select(devices, [], [], 0.1)
+            else:
+                # Nothing to wait on (e.g. user not in the `input` group):
+                # sleep the same 0.1 s, or the loop spins a core.
+                r = []
+                time.sleep(0.1)
 
             key_triggered = False
             led_event = False
