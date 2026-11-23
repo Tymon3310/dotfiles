@@ -112,7 +112,7 @@ qt6-5compat
 qt5-graphicaleffects
 qt5-quickcontrols2
 qt5-svg
-qt6ct
+qt6ct-kde
 xsettingsd
 nwg-look
 breeze
@@ -138,12 +138,14 @@ ttf-material-design-icons-git
 kitty
 zsh
 zsh-completions
+zsh-autosuggestions
+zsh-autocomplete
+zsh-fast-syntax-highlighting
 oh-my-posh-bin
 neovim
 zen-twilight-bin
 dolphin
 vicinae-bin
-visual-studio-code-insiders-bin
 qalculate-qt
 bitwarden
 pinta

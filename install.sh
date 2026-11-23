@@ -169,21 +169,14 @@ step_zsh() {
         ok "Oh My Zsh up to date"
     fi
 
-    declare -A plugins=(
-        [zsh-autosuggestions]="https://github.com/zsh-users/zsh-autosuggestions.git"
-        [fast-syntax-highlighting]="https://github.com/zdharma-continuum/fast-syntax-highlighting.git"
-        [zsh-autocomplete]="https://github.com/marlonrichert/zsh-autocomplete.git"
-    )
-    mkdir -p "$ZSH_CUSTOM/plugins"
-    local name target
-    for name in "${!plugins[@]}"; do
-        target="$ZSH_CUSTOM/plugins/$name"
-        if [[ -d "$target/.git" ]]; then
-            git -C "$target" pull --quiet --ff-only || warn "Could not update $name"
-        else
-            git clone --quiet --depth=1 "${plugins[$name]}" "$target"
+    # The plugins now come from ./packages (pacman/AUR, sourced from
+    # /usr/share/zsh/plugins). Drop the git clones older installs made.
+    local name
+    for name in zsh-autosuggestions fast-syntax-highlighting zsh-autocomplete; do
+        if [[ -d "$ZSH_CUSTOM/plugins/$name/.git" ]]; then
+            rm -rf "${ZSH_CUSTOM:?}/plugins/$name"
+            ok "removed old $name clone (now a package)"
         fi
-        ok "$name"
     done
 }
 

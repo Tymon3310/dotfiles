@@ -23,13 +23,13 @@ plugins=(
     sudo
     web-search
     archlinux
-    zsh-autosuggestions
-    fast-syntax-highlighting
     copyfile
     copybuffer
-    zsh-autocomplete
     vscode
 )
+# Third-party plugins come from pacman/AUR (zsh-autosuggestions,
+# zsh-fast-syntax-highlighting, zsh-autocomplete), not git clones.
+_zsh_plugins=/usr/share/zsh/plugins
 autoload -Uz add-zsh-hook
 autoload -U colors && colors
 fpath=($HOME/.zfunc $fpath)
@@ -37,13 +37,18 @@ fpath=($HOME/.zfunc $fpath)
 # to fpath when sourced, after Oh My Zsh has already run compinit. Add it
 # first so compinit registers them (otherwise every keypress errors with
 # "command not found: _autocomplete__...").
-fpath=(${ZSH_CUSTOM:-$ZSH/custom}/plugins/zsh-autocomplete/Completions $fpath)
+fpath=($_zsh_plugins/zsh-autocomplete/Completions $fpath)
 export ZSH_COMPDUMP="$_zsh_cache/.zcompdump-$HOST-$ZSH_VERSION"
 # install.sh updates Oh My Zsh, so skip its own update check, and skip the
 # completion-dir permission audit (single-user machine).
 zstyle ':omz:update' mode disabled
 ZSH_DISABLE_COMPFIX=true
 source $ZSH/oh-my-zsh.sh
+
+for _p in zsh-autosuggestions fast-syntax-highlighting zsh-autocomplete; do
+    [[ -r $_zsh_plugins/$_p/$_p.plugin.zsh ]] && source $_zsh_plugins/$_p/$_p.plugin.zsh
+done
+unset _p _zsh_plugins
 
 [[ -t 0 ]] && _cached_init fzf fzf --zsh
 
