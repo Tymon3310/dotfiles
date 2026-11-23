@@ -191,11 +191,11 @@ Item {
                 Text {
                     text: {
                         if (LockService.biopassVerified)
-                            return "Face recognized"
+                            return LockService.fingerprintAvailable ? "Recognized" : "Face recognized"
                         if (LockService.biopassRunning)
                             return "Looking for you..."
                         if (LockService.biopassFailed)
-                            return "Face not recognized (click to retry)"
+                            return (LockService.fingerprintAvailable ? "Not recognized" : "Face not recognized") + " (click to retry)"
                         return "Enter your password"
                     }
                     font.family: Theme.fontFamily
@@ -242,8 +242,10 @@ Item {
                     anchors.left: parent.left
                     anchors.verticalCenter: parent.verticalCenter
                     text: LockService.biopassRunning
-                        ? "Enter password or use face..."
-                        : (LockService.biopassFailed ? "Face not recognized — enter password" : "Enter password...")
+                        ? `Enter password or use ${LockService.biometricPrompt}...`
+                        : (LockService.biopassFailed
+                            ? `${LockService.fingerprintAvailable ? "Not" : "Face not"} recognized — enter password`
+                            : "Enter password...")
                     color: Theme.textMuted
                     font.family: Theme.fontFamily
                     font.pixelSize: Theme.fontSizeSmall

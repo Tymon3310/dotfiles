@@ -97,8 +97,25 @@ Singleton {
         }
     }
 
+    // Whether biopass can also take a fingerprint: a reader that fprintd sees
+    // with a finger enrolled. Re-checked on every lock, so enrolling one
+    // later needs no restart. Machines without a reader stay face-only.
+    property bool fingerprintAvailable: false
+    readonly property Process fingerprintProbe: Process {
+        command: ["fprintd-list", root.currentUser]
+        stdout: StdioCollector {
+            onStreamFinished: root.fingerprintAvailable = /^ - #\d+:/m.test(text)
+        }
+    }
+
+    // Lock-screen wording for whichever biometrics biopass can use here.
+    readonly property string biometricPrompt: root.fingerprintAvailable ? "face or fingerprint" : "face"
+
+    onLockedChanged: if (root.locked) root.fingerprintProbe.running = true
+
     Component.onCompleted: {
         biopassProbe.running = true
+        fingerprintProbe.running = true
         root.loadXray()
     }
 
