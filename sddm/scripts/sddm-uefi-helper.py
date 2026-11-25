@@ -2,13 +2,15 @@
 """
 nocturne SDDM helper daemon
 Listens on http://127.0.0.1:18293 for power signals from SDDM greeter.
-Sets systemd-logind RebootToFirmwareSetup securely, and lets the greeter
+Sets systemd-logind RebootToFirmwareSetup securely, sets a one-time UEFI
+BootNext to OpenCore (macOS) on request, and lets the greeter
 cancel a running face scan so a typed password doesn't wait for it.
 """
 import grp
 import hmac
 import http.server
 import os
+import re
 import secrets
 import signal
 import subprocess
@@ -39,7 +41,11 @@ def init_token():
 
 
 # path -> whether to boot into firmware setup on next reboot
-ROUTES = {"/reboot-uefi": True, "/reboot-normal": False, "/shutdown": False}
+ROUTES = {"/reboot-uefi": True, "/reboot-normal": False, "/reboot-mac": False, "/shutdown": False}
+
+# OpenCore's ESP on the macOS SSD (/dev/sda1), matched by partition GUID so a
+# renumbered boot entry still works.
+MAC_ESP_GUID = "fe6212d0-a626-45bd-a2f6-e82bf1a20778"
 
 
 def cancel_face_scan():
@@ -55,6 +61,17 @@ def set_reboot_to_firmware(enabled):
         "/org/freedesktop/login1", "org.freedesktop.login1.Manager",
         "SetRebootToFirmwareSetup", "b", "true" if enabled else "false"
     ], check=False)
+
+
+def set_boot_next_macos():
+    out = subprocess.run(["efibootmgr"], capture_output=True, text=True, check=False).stdout
+    for line in out.splitlines():
+        m = re.match(r"Boot([0-9A-Fa-f]{4})\*? ", line)
+        if m and MAC_ESP_GUID in line.lower():
+            subprocess.run(["efibootmgr", "--quiet", "--bootnext", m.group(1)], check=False)
+            return True
+    sys.stderr.write(f"sddm-uefi-helper: no boot entry on ESP {MAC_ESP_GUID}\n")
+    return False
 
 
 class HelperHandler(http.server.BaseHTTPRequestHandler):
@@ -87,6 +104,8 @@ class HelperHandler(http.server.BaseHTTPRequestHandler):
         elif path in ROUTES:
             uefi = ROUTES[path]
             set_reboot_to_firmware(uefi)
+            if path == "/reboot-mac":
+                set_boot_next_macos()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.end_headers()

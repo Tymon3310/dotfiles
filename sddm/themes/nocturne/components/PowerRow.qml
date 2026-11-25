@@ -5,7 +5,8 @@ import "."
 // Restart and shut down; no suspend, since there is no session yet.
 //
 // The first click arms a button and the second confirms, as in the shell;
-// it disarms after 3 s. Shift-click on Restart reboots to UEFI setup.
+// it disarms after 3 s. Shift-click on Restart reboots to UEFI setup,
+// Alt-click to macOS (OpenCore).
 Row {
     id: root
 
@@ -13,9 +14,19 @@ Row {
     property bool canPowerOff: false
 
     property string armed: ""
-    property bool armedUefi: false
+    property string armedTarget: ""   // "uefi" | "mac" | ""
 
-    signal rebootRequested(bool toUefi)
+    // Shift/Alt currently held (from Main's key handler); pointer moves over
+    // the chips report theirs back so the label also tracks without key focus.
+    property int heldModifiers: 0
+    readonly property string heldTarget: root.targetFor(root.heldModifiers)
+    signal pointerModifiers(int modifiers)
+
+    function targetFor(modifiers: int): string {
+        return (modifiers & Qt.ShiftModifier) ? "uefi" : (modifiers & Qt.AltModifier) ? "mac" : ""
+    }
+
+    signal rebootRequested(string target)
     signal powerOffRequested()
 
     spacing: 8
@@ -24,7 +35,7 @@ Row {
         interval: 3000
         onTriggered: {
             root.armed = ""
-            root.armedUefi = false
+            root.armedTarget = ""
         }
     }
 
@@ -36,10 +47,13 @@ Row {
         required property string caption
 
         readonly property bool isArmed: root.armed === chip.action
+        // Restart relabels live with Shift (UEFI) / Alt (macOS), even before arming.
+        readonly property string liveTarget: chip.action === "reboot" ? (root.armedTarget || root.heldTarget) : ""
+        readonly property bool showName: chip.isArmed || (chip.liveTarget !== "" && area.containsMouse)
 
-        signal confirmed(bool toUefi)
+        signal confirmed(string target)
 
-        width: chip.isArmed ? name.implicitWidth + Theme.capsuleHeight + 16
+        width: chip.showName ? name.implicitWidth + Theme.capsuleHeight + 16
                             : Theme.capsuleHeight
         hovered: area.containsMouse
 
@@ -80,8 +94,9 @@ Row {
                 id: name
 
                 anchors.verticalCenter: parent.verticalCenter
-                visible: chip.isArmed
-                text: chip.action === "reboot" && root.armedUefi ? qsTr("UEFI Setup") : chip.caption
+                visible: chip.showName
+                text: chip.liveTarget === "mac" ? qsTr("macOS")
+                    : chip.liveTarget === "uefi" ? qsTr("UEFI Setup") : chip.caption
                 font.family: Theme.fontFamily
                 font.pixelSize: Theme.fontSizeSmall
                 font.weight: Font.DemiBold
@@ -96,19 +111,21 @@ Row {
             hoverEnabled: true
             preventStealing: true
             cursorShape: Qt.PointingHandCursor
+            onPositionChanged: (event) => root.pointerModifiers(event.modifiers)
             onClicked: (event) => {
                 event.accepted = true
-                const shiftPressed = Boolean(event.modifiers & Qt.ShiftModifier)
+                const target = chip.action !== "reboot" ? ""
+                    : root.targetFor(event.modifiers | root.heldModifiers)
                 if (chip.isArmed) {
-                    const toUefi = (chip.action === "reboot" && (root.armedUefi || shiftPressed))
+                    const confirmedTarget = root.armedTarget || target
                     root.armed = ""
-                    root.armedUefi = false
+                    root.armedTarget = ""
                     root.disarm.stop()
-                    chip.confirmed(toUefi)
+                    chip.confirmed(confirmedTarget)
                     return
                 }
                 root.armed = chip.action
-                root.armedUefi = (chip.action === "reboot" && shiftPressed)
+                root.armedTarget = target
                 root.disarm.restart()
             }
         }
@@ -119,7 +136,7 @@ Row {
         glyph: "󰜉"
         caption: qsTr("Restart")
         visible: root.canReboot
-        onConfirmed: (toUefi) => root.rebootRequested(toUefi)
+        onConfirmed: (target) => root.rebootRequested(target)
     }
 
     Chip {

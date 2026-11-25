@@ -392,7 +392,7 @@ Rectangle {
         repeat: false
         onTriggered: {
             root.loginCommitted = true
-            if (root.pendingPowerAction === "reboot" || root.pendingPowerAction === "reboot-uefi") {
+            if (root.pendingPowerAction.startsWith("reboot")) {
                 sddm.reboot()
             } else if (root.pendingPowerAction === "shutdown") {
                 sddm.powerOff()
@@ -414,7 +414,7 @@ Rectangle {
         root.exitFrom = ""
         root.pendingPowerAction = action
 
-        root.helperPost((action === "reboot-uefi") ? "reboot-uefi"
+        root.helperPost((action === "reboot-uefi" || action === "reboot-mac") ? action
                         : (action === "shutdown") ? "shutdown" : "reboot-normal")
 
         root.fadingOut = true
@@ -813,8 +813,10 @@ Rectangle {
 
         canReboot: sddm.canReboot
         canPowerOff: sddm.canPowerOff
+        heldModifiers: root.heldModifiers
+        onPointerModifiers: (mods) => root.heldModifiers = mods & (Qt.ShiftModifier | Qt.AltModifier)
 
-        onRebootRequested: (toUefi) => root.triggerPowerFade(toUefi ? "reboot-uefi" : "reboot")
+        onRebootRequested: (target) => root.triggerPowerFade(target ? "reboot-" + target : "reboot")
         onPowerOffRequested: () => root.triggerPowerFade("shutdown")
     }
 
@@ -835,12 +837,25 @@ Rectangle {
     }
 
 
+    // Shift/Alt as currently held, so Restart relabels live (UEFI / macOS).
+    property int heldModifiers: 0
+    function trackKey(event: var, pressed: bool): void {
+        let mods = event.modifiers & (Qt.ShiftModifier | Qt.AltModifier)
+        const bit = event.key === Qt.Key_Shift ? Qt.ShiftModifier
+            : (event.key === Qt.Key_Alt || event.key === Qt.Key_AltGr) ? Qt.AltModifier : 0
+        if (bit)
+            mods = pressed ? (mods | bit) : (mods & ~bit)
+        root.heldModifiers = mods
+    }
+    Keys.onReleased: event => root.trackKey(event, false)
+
     focus: true
     Component.onCompleted: {
         root.forceActiveFocus()
         root.readHelperToken()
     }
     Keys.onPressed: event => {
+        root.trackKey(event, true)
         if (root.role !== "main" && !screenHover.hovered) {
             root.sideHint = true
             sideHintTimer.restart()
