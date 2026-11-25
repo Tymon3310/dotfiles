@@ -3,19 +3,19 @@ import QtQuick
 import "../theme"
 import "../services"
 
-// Shift-clicking restart boots to UEFI setup.
+// Shift-clicking restart boots to UEFI setup, Alt-clicking to macOS.
 Row {
     id: root
 
     property string armed: ""
-    property bool armedUefi: false
+    property string armedReboot: ""
     spacing: 8
 
     readonly property Timer disarm: Timer {
         interval: 3000
         onTriggered: {
             root.armed = ""
-            root.armedUefi = false
+            root.armedReboot = ""
         }
     }
 
@@ -27,8 +27,12 @@ Row {
         property string caption: ""
 
         readonly property bool isArmed: root.armed === chip.action
+        // Restart relabels live with Shift (UEFI) / Alt (macOS), even before arming.
+        readonly property string rebootText: chip.action === "reboot"
+            ? SessionService.rebootLabel(root.armedReboot || SessionService.heldRebootVariant, "UEFI") : ""
+        readonly property bool showName: chip.isArmed || (chip.rebootText !== "" && area.containsMouse)
 
-        width: chip.isArmed ? name.implicitWidth + Theme.capsuleHeight + 14
+        width: chip.showName ? name.implicitWidth + Theme.capsuleHeight + 14
                             : Theme.capsuleHeight
         height: Theme.capsuleHeight
         radius: height / 2
@@ -61,8 +65,8 @@ Row {
             Text {
                 id: name
                 anchors.verticalCenter: parent.verticalCenter
-                visible: chip.isArmed
-                text: chip.action === "reboot" && root.armedUefi ? "UEFI" : chip.caption
+                visible: chip.showName
+                text: chip.rebootText || chip.caption
                 font.family: Theme.fontFamily
                 font.pixelSize: Theme.fontSizeSmall
                 font.weight: Font.DemiBold
@@ -75,18 +79,20 @@ Row {
             anchors.fill: parent
             hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
+            onPositionChanged: (event) => SessionService.trackPointer(event.modifiers)
             onClicked: (event) => {
-                const shiftPressed = Boolean(event.modifiers & Qt.ShiftModifier)
+                const variant = chip.action === "reboot"
+                    ? SessionService.rebootVariant(event.modifiers | SessionService.heldModifiers) : ""
                 if (chip.isArmed) {
-                    const isUefi = (chip.action === "reboot" && (root.armedUefi || shiftPressed))
+                    const actionToRun = root.armedReboot || variant || chip.action
                     root.armed = ""
-                    root.armedUefi = false
+                    root.armedReboot = ""
                     root.disarm.stop()
-                    SessionService.run(isUefi ? "reboot-uefi" : chip.action)
+                    SessionService.run(actionToRun)
                     return
                 }
                 root.armed = chip.action
-                root.armedUefi = (chip.action === "reboot" && shiftPressed)
+                root.armedReboot = variant
                 root.disarm.restart()
             }
         }

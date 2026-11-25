@@ -6,12 +6,12 @@ import "../../services"
 
 // Built from SessionService's list, so an action is a row of data.
 // Actions that end the session arm on the first click (red, labelled) and run
-// on the second. Lock runs at once. Shift-clicking restart boots to UEFI.
+// on the second. Lock runs at once. Shift-clicking restart boots to UEFI, Alt-clicking to macOS.
 RowLayout {
     id: root
 
     property string armed: ""
-    property bool armedUefi: false
+    property string armedReboot: ""
 
     // The panel closes on any action. Lock in particular captures the screen,
     // which would otherwise include the panel.
@@ -23,7 +23,7 @@ RowLayout {
         interval: 3000
         onTriggered: {
             root.armed = ""
-            root.armedUefi = false
+            root.armedReboot = ""
         }
     }
 
@@ -72,7 +72,7 @@ RowLayout {
                 Text {
                     id: label
                     visible: button.isArmed
-                    text: button.modelData.id === "reboot" && root.armedUefi ? "UEFI" : button.modelData.label
+                    text: button.modelData.id === "reboot" && root.armedReboot ? (root.armedReboot === "reboot-mac" ? "macOS" : "UEFI") : button.modelData.label
                     font.family: Theme.fontFamily
                     font.pixelSize: Theme.fontSizeSmall
                     font.weight: Font.DemiBold
@@ -86,19 +86,18 @@ RowLayout {
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
                 onClicked: (event) => {
-                    const shiftPressed = Boolean(event.modifiers & Qt.ShiftModifier)
+                    const variant = button.modelData.id === "reboot" ? SessionService.rebootVariant(event.modifiers) : ""
                     if (!button.modelData.destructive || button.isArmed) {
-                        const isUefi = (button.modelData.id === "reboot" && (root.armedUefi || shiftPressed))
-                        const actionToRun = isUefi ? "reboot-uefi" : button.modelData.id
+                        const actionToRun = root.armedReboot || variant || button.modelData.id
                         root.armed = ""
-                        root.armedUefi = false
+                        root.armedReboot = ""
                         root.disarm.stop()
                         SessionService.run(actionToRun)
                         root.ran(actionToRun)
                         return
                     }
                     root.armed = button.modelData.id
-                    root.armedUefi = (button.modelData.id === "reboot" && shiftPressed)
+                    root.armedReboot = variant
                     root.disarm.restart()
                 }
             }

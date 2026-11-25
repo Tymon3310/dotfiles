@@ -202,7 +202,9 @@ Item {
     // focused output's surface, which is often not the active screen.
     // The key handler below adopts whichever screen received the key.
     focus: true
+    Keys.onReleased: event => SessionService.trackKey(event, false)
     Keys.onPressed: event => {
+        SessionService.trackKey(event, true)
         // Adopt this screen first so a keypress on the focused (but
         // non-active) monitor still wakes and starts face auth.
         LockService.setActiveScreen(root.screenName)
