@@ -4,7 +4,7 @@ import Quickshell.Io
 import "../../components"
 import "../../services"
 
-// Screen mode, Tab: every workspace, shown or not. Click captures it,
+// Screen mode, Tab: every workspace with windows, shown or not. Click captures it,
 // Shift+click opens it in the editor. A hidden one is rebuilt from the
 // wallpaper and its windows, without the bar and other layers.
 Item {
@@ -94,7 +94,7 @@ Item {
             spacing: 20
 
             Repeater {
-                model: root.workspaces
+                model: root.workspaces.filter(w => w.windows > 0)
 
                 Rectangle {
                     id: card

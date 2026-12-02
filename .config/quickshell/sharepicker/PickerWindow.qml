@@ -17,14 +17,17 @@ PanelWindow {
     readonly property var tabs: [
         { key: "screens", label: "Screens", count: req.outputs.length },
         { key: "windows", label: "Windows", count: req.windows.length },
-        { key: "workspaces", label: "Workspaces", count: req.workspaces.length },
+        { key: "workspaces", label: "Workspaces", count: workspaceChoices.length },
         { key: "region", label: "Region", count: req.outputs.length > 0 ? 1 : 0 }
     ].filter(t => t.count > 0)
     property string tab: tabs.length > 0 ? tabs[0].key : ""
     property int current: 0
     readonly property var choices: tab === "screens" ? req.outputs
         : tab === "windows" ? windowChoices
-        : tab === "workspaces" ? req.workspaces : []
+        : tab === "workspaces" ? workspaceChoices : []
+
+    // Only workspaces with windows.
+    readonly property var workspaceChoices: req.workspaces.filter(w => picker.clients.some(c => c.workspace.name === w.name))
 
     // Most recently used first, from Hyprland's focus history.
     readonly property var windowChoices: req.windows.slice().sort((a, b) => focusRank(a) - focusRank(b))
@@ -270,7 +273,7 @@ PanelWindow {
                 }
 
                 Repeater {
-                    model: win.tab === "workspaces" ? win.req.workspaces : []
+                    model: win.tab === "workspaces" ? win.workspaceChoices : []
 
                     ChoiceCard {
                         id: wsCard
