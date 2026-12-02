@@ -6,6 +6,7 @@ import sqlite3
 import subprocess
 import sys
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 HOME = Path.home()
@@ -248,60 +249,117 @@ def check_opencode():
     return None
 
 
-def check_t3():
+T3_ACTIVE_RUNS = ("preparing", "starting", "running", "waiting")
+T3_PROVIDERS = {"claudeAgent": "Claude", "codex": "Codex", "opencode": "OpenCode",
+                "antigravity": "Antigravity"}
+
+
+def iso_ms(stamp):
+    try:
+        return datetime.fromisoformat(stamp).timestamp() * 1000
+    except (TypeError, ValueError):
+        return 0
+
+
+def t3_pids():
+    """Pids of the running T3 Code app (empty when it's closed)."""
+    found = set()
+    try:
+        for entry in os.scandir("/proc"):
+            if entry.name.isdigit():
+                try:
+                    with open(f"/proc/{entry.name}/comm") as stream:
+                        if stream.read().strip() == "t3code":
+                            found.add(int(entry.name))
+                except OSError:
+                    continue
+    except OSError:
+        pass
+    return found
+
+
+def check_t3(running):
+    """Every T3 Code thread that is busy, waiting, just finished or has a live
+    provider session, from T3's own database. None when it can't be read.
+
+    T3 runs the claude CLI with the user's hooks, so its Claude threads also
+    write hook files; the caller drops those in favour of these rows, which
+    know the thread title and T3's own approval prompts.
+    """
     db_path = T3_DIR / "statev2.sqlite"
-    if not db_path.exists():
-        db_path = T3_DIR / "state.sqlite"
-    if not db_path.exists():
+    if not running or not db_path.exists():
         return None
+    now_ms = time.time() * 1000
+    cutoff = datetime.fromtimestamp((now_ms - CLAUDE_DONE_MS) / 1000, timezone.utc) \
+        .strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
     try:
         conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=0.15)
         cur = conn.cursor()
         cur.execute("PRAGMA query_only = ON")
+        marks = ",".join("?" * len(T3_ACTIVE_RUNS))
+        # (thread, state, time): a later row for a thread wins over an
+        # earlier one only if it's more urgent, see below.
+        events = []
+        for thread, status, started in cur.execute(
+                f"SELECT thread_id, status, requested_at FROM orchestration_v2_projection_runs"
+                f" WHERE status IN ({marks})", T3_ACTIVE_RUNS):
+            events.append((thread, "working", iso_ms(started)))
+        for thread, created in cur.execute(
+                "SELECT thread_id, created_at FROM orchestration_v2_projection_runtime_requests"
+                " WHERE status = 'pending'"):
+            events.append((thread, "waiting", iso_ms(created)))
+        for thread, status, ended in cur.execute(
+                "SELECT thread_id, status, completed_at FROM orchestration_v2_projection_runs"
+                " WHERE completed_at >= ?", (cutoff,)):
+            state = {"completed": "done", "failed": "error"}.get(status, "idle")
+            events.append((thread, state, iso_ms(ended)))
+        for thread, updated in cur.execute(
+                "SELECT thread_id, updated_at FROM orchestration_v2_projection_provider_sessions"
+                " WHERE status = 'ready'"):
+            events.append((thread, "idle", iso_ms(updated)))
 
-        has_table = cur.execute(
-            "SELECT 1 FROM sqlite_master WHERE name='projection_threads'"
-        ).fetchone()
-        if not has_table:
+        threads = {}
+        for thread, state, stamp in events:
+            prev = threads.get(thread)
+            if prev is None or STATE_RANK[state] < STATE_RANK[prev[0]] \
+                    or (state == prev[0] and stamp > prev[1]):
+                threads[thread] = (state, stamp)
+        if not threads:
             conn.close()
-            return None
+            return []
 
+        ids = list(threads)
         rows = cur.execute(
-            """
-            SELECT s.thread_id, s.provider_name, t.pending_approval_count, t.pending_user_input_count, turn.state, turn.started_at
-            FROM projection_thread_sessions s
-            JOIN projection_threads t ON t.thread_id=s.thread_id
-            JOIN projection_turns turn ON turn.thread_id=s.thread_id AND turn.turn_id=s.active_turn_id
-            WHERE s.active_turn_id IS NOT NULL AND (turn.state='running' OR t.pending_approval_count > 0 OR t.pending_user_input_count > 0)
-            ORDER BY turn.started_at DESC LIMIT 1
-            """
-        ).fetchall()
+            f"""
+            SELECT t.thread_id, t.title, COALESCE(pt.driver, t.default_provider), p.title
+            FROM orchestration_v2_projection_threads t
+            LEFT JOIN orchestration_v2_projection_provider_threads pt
+              ON pt.provider_thread_id = t.active_provider_thread_id
+            LEFT JOIN projection_projects p ON p.project_id = t.project_id
+            WHERE t.thread_id IN ({",".join("?" * len(ids))})
+              AND t.archived_at IS NULL AND t.deleted_at IS NULL
+            """, ids).fetchall()
         conn.close()
+    except sqlite3.Error:
+        return None
 
-        if rows:
-            thread, prov, approval, question, turn_state, started = rows[0]
-            prov_name = (prov or "T3").title()
-            if approval > 0 or question > 0:
-                return {
-                    "active": True,
-                    "agent": "T3",
-                    "state": "waiting",
-                    "label": f"{prov_name} · Needs Input",
-                    "title": thread or "",
-                    "time": time.time(),
-                }
-            elif turn_state == "running":
-                return {
-                    "active": True,
-                    "agent": "T3",
-                    "state": "working",
-                    "label": f"{prov_name} · Working",
-                    "title": thread or "",
-                    "time": time.time(),
-                }
-    except Exception:
-        pass
-    return None
+    found = []
+    for thread, title, driver, project in rows:
+        state, stamp = threads[thread]
+        word = {"waiting": "Needs Input", "working": "Working", "done": "Done",
+                "idle": "Idle", "error": "Error"}[state]
+        provider = T3_PROVIDERS.get(driver or "", (driver or "Agent").title())
+        found.append({
+            "active": True,
+            "agent": "T3",
+            "id": "t3:" + thread,
+            "state": state,
+            "label": f"T3 · {word}",
+            "title": " · ".join(x for x in (provider, project) if x),
+            "task": title or "",
+            "time": stamp,
+        })
+    return found
 
 
 def check_antigravity():
@@ -469,8 +527,14 @@ def settle_claude_windows(agents, clients):
 def poll_agents():
     plugin = check_opencode_plugin()
     agents = plugin if plugin is not None else [a for a in (check_opencode(),) if a]
-    agents += [a for a in (check_t3(), check_antigravity()) if a]
-    agents += check_claude()
+    agents += [a for a in (check_antigravity(),) if a]
+    t3_running = t3_pids()
+    t3 = check_t3(t3_running)
+    claude = check_claude()
+    if t3 is not None:
+        agents += t3
+        claude = [a for a in claude if t3_running.isdisjoint(a["pids"])]
+    agents += claude
 
     if not agents:
         return {
