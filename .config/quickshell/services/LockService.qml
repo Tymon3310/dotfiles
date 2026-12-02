@@ -91,7 +91,7 @@ Singleton {
     readonly property string currentUser: Quickshell.env("USER") || Quickshell.env("LOGNAME") || ""
 
     readonly property Process biopassProbe: Process {
-        command: ["which", "biopass-helper"]
+        command: ["test", "-x", "/usr/bin/biopass-helper"]
         onExited: (code, status) => {
             root.biopassAvailable = (code === 0)
         }
@@ -261,7 +261,8 @@ Singleton {
     }
 
     readonly property PamContext pam: PamContext {
-        config: "system-auth"
+        configDirectory: Quickshell.shellPath("pam")
+        config: "password"
 
         onResponseRequiredChanged: {
             if (pam.responseRequired && root.pendingPassword !== "") {
