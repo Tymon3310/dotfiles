@@ -117,8 +117,9 @@ Singleton {
             root.exec(["systemctl", "reboot", "--firmware-setup"])
             break
         case "reboot-mac":
-            // One-time UEFI BootNext to OpenCore; the helper is allowed via /etc/sudoers.d/reboot-to-macos.
-            root.exec(["sh", "-c", "busctl call org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager SetRebootToFirmwareSetup b false 2>/dev/null; sudo -n /usr/local/bin/reboot-to-macos && systemctl reboot"])
+            // One-time UEFI BootNext to OpenCore (~/dotfiles/system/reboot-to-macos,
+            // installed in /usr/local/bin). vwk asks Allow/Deny for the sudo.
+            root.exec(["sh", "-c", "busctl call org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager SetRebootToFirmwareSetup b false 2>/dev/null; sudo /usr/local/bin/reboot-to-macos && systemctl reboot"])
             break
         case "shutdown":
             root.exec(["sh", "-c", "busctl call org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager SetRebootToFirmwareSetup b false 2>/dev/null; systemctl --ignore-inhibitors poweroff"])

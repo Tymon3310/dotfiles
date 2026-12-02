@@ -1,0 +1,8 @@
+#!/bin/sh
+# Set a one-time UEFI BootNext to OpenCore (ESP on the macOS SSD, /dev/sda1).
+# Matched by the ESP's partition GUID so a renumbered boot entry still works.
+set -eu
+ESP_GUID=fe6212d0-a626-45bd-a2f6-e82bf1a20778
+ENTRY=$(efibootmgr | sed -n "s/^Boot\([0-9A-Fa-f]\{4\}\)\*\{0,1\} .*$ESP_GUID.*/\1/p" | head -n1)
+[ -n "$ENTRY" ] || { echo "reboot-to-macos: no boot entry on ESP $ESP_GUID" >&2; exit 1; }
+exec efibootmgr --quiet --bootnext "$ENTRY"
