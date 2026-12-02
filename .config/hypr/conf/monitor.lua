@@ -33,3 +33,15 @@ hl.monitor({
     supports_wide_color = 0,
     supports_hdr = 0
 })
+
+-- A monitor that drops off the bus while asleep comes back as a new output,
+-- and Hyprland powers new outputs on, which wakes it again. While the other
+-- screens are off (hypridle), a returning one is switched off as well.
+hl.on("monitor.added", function(mon)
+    for _, other in ipairs(hl.get_monitors()) do
+        if other.name ~= mon.name and other.enabled and not other.dpms_status then
+            hl.dispatch(hl.dsp.dpms({ action = "off", monitor = mon.name }))
+            return
+        end
+    end
+end)

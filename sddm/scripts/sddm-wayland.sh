@@ -12,6 +12,7 @@ set -euo pipefail
 DOTFILES_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 CONF=/etc/sddm.conf.d/zz-wayland.conf
 UNIT=/etc/systemd/system/sddm-nocturne-helper.service
+IDLE=/usr/share/sddm/scripts/greeter-idle.sh
 SDDM_HOME=/var/lib/sddm
 
 if [ "$EUID" -ne 0 ]; then
@@ -22,6 +23,8 @@ fi
 case "${1:-}" in
 on)
     install -m 644 -v "$DOTFILES_DIR/sddm/etc/sddm.conf.d/zz-wayland.conf" "$CONF"
+    install -m 755 -v "$DOTFILES_DIR/sddm/scripts/greeter-idle.sh" "$IDLE"
+    command -v swayidle >/dev/null || echo "Install swayidle, or the greeter's screens never sleep: pacman -S swayidle" >&2
     install -m 644 -v "$DOTFILES_DIR/sddm/systemd/sddm-nocturne-helper.service" "$UNIT"
     systemctl daemon-reload
     systemctl enable sddm-nocturne-helper.service
@@ -49,7 +52,7 @@ PY
     echo "Wayland greeter on. Reboot (or restart sddm from a TTY) to try it; '$0 off' goes back."
     ;;
 off)
-    rm -fv "$CONF"
+    rm -fv "$CONF" "$IDLE"
     systemctl disable sddm-nocturne-helper.service 2>/dev/null || true
     rm -fv "$UNIT"
     systemctl daemon-reload
