@@ -15,10 +15,14 @@ PanelWindow {
     // written to this file (PPM), so no grim run is needed.
     property string nativeCapturePath: ""
     signal nativeCaptured(bool ok)
+    // Scrolling capture: show the live desktop and let the pointer through,
+    // except over `inputItem`.
+    property bool passThrough: false
+    property Item inputItem: null
 
     HyprlandFocusGrab {
         id: focusGrab
-        active: root.visible
+        active: root.visible && !root.passThrough
         windows: [root]
     }
 
@@ -45,13 +49,19 @@ PanelWindow {
     color: "transparent"
 
     WlrLayershell.layer: WlrLayer.Overlay
-    WlrLayershell.keyboardFocus: WlrKeyboardFocus.Exclusive
+    WlrLayershell.keyboardFocus: root.passThrough ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.Exclusive
+    mask: root.passThrough ? passMask : null
+    Region {
+        id: passMask
+        item: root.inputItem
+    }
     // exclusionMode: ExclusionMode.Exclude // Causes undefined warning, handled by visibility race for now
 
     Item {
         id: contentContainer
         anchors.fill: parent
         opacity: 0
+        visible: !root.passThrough
 
         OpacityAnimator {
             target: contentContainer

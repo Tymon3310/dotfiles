@@ -6,3 +6,8 @@ CaptureOverlay 1.0 CaptureOverlay.qml
 CaptureToolbar 1.0 CaptureToolbar.qml
 RegionSelection 1.0 RegionSelection.qml
 AnnotationLayer 1.0 AnnotationLayer.qml
+WindowCapture 1.0 WindowCapture.qml
+ShotPreview 1.0 ShotPreview.qml
+PinnedShot 1.0 PinnedShot.qml
+WindowGrid 1.0 WindowGrid.qml
+ScrollCapture 1.0 ScrollCapture.qml

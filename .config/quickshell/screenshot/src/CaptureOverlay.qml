@@ -15,6 +15,8 @@ FreezeScreen {
 
     visible: true
     targetScreen: modelData
+    passThrough: controller.scrolling
+    inputItem: scrollPanel.panelItem
     frozenSource: controller.nativeCapture ? "" : controller.screenCapturePath(modelData.name)
     nativeCapturePath: controller.nativeCapture ? controller.screenCapturePath(modelData.name) : ""
     onNativeCaptured: ok => controller.screenCaptured(modelData.name, ok)
@@ -23,42 +25,69 @@ FreezeScreen {
     property real screenY: modelData.y
     property var hyprlandMonitor: Hyprland.focusedMonitor
 
-    // Annotating: 1-8 pick a tool, Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y undo and
-    // redo, [ and ] change the width, Enter copies, Ctrl+S saves and copies.
+    // Editing: letters (V P H L A R F E T N S B X) and 1-8 pick a tool,
+    // Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y undo and redo, [ and ] change the
+    // width, Delete removes the selected mark, Ctrl+0 resets the zoom,
+    // Enter copies, Ctrl+S saves, Ctrl+P pins.
     function handleAnnotateKey(event): void {
         const ctrl = freezeWindow.controller
         const mods = event.modifiers
-        const toolIndex = event.key - Qt.Key_1
-        if (toolIndex >= 0 && toolIndex < ctrl.annotateTools.length && !(mods & Qt.ControlModifier)) {
-            ctrl.annotateTool = ctrl.annotateTools[toolIndex].id
-        } else if (event.key === Qt.Key_Z && (mods & Qt.ControlModifier)) {
+        const ctrlKey = mods & Qt.ControlModifier
+        const digit = event.key - Qt.Key_1
+        const letterTool = !ctrlKey ? ctrl.annotateTools.find(t => Qt["Key_" + t.key] === event.key) : null
+        if (digit >= 0 && digit < ctrl.digitTools.length && !ctrlKey) {
+            ctrl.annotateTool = ctrl.digitTools[digit]
+        } else if (letterTool) {
+            ctrl.annotateTool = letterTool.id
+            if (letterTool.id !== "select")
+                ctrl.selectedMark = -1
+        } else if (event.key === Qt.Key_Z && ctrlKey) {
             if (mods & Qt.ShiftModifier)
                 ctrl.redoAnnotation()
             else
                 ctrl.undoAnnotation()
-        } else if (event.key === Qt.Key_Y && (mods & Qt.ControlModifier)) {
+        } else if (event.key === Qt.Key_Y && ctrlKey) {
             ctrl.redoAnnotation()
-        } else if (event.key === Qt.Key_S && (mods & Qt.ControlModifier)) {
-            ctrl.finishAnnotation(true)
+        } else if (event.key === Qt.Key_S && ctrlKey) {
+            ctrl.finishAnnotation("save")
+        } else if (event.key === Qt.Key_P && ctrlKey) {
+            if (ctrl.isLoadedDynamically)
+                ctrl.finishAnnotation("pin")
+        } else if (event.key === Qt.Key_0 && ctrlKey) {
+            ctrl.resetEditorZoom()
         } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter
-                   || (event.key === Qt.Key_C && (mods & Qt.ControlModifier))) {
-            ctrl.finishAnnotation(false)
+                   || (event.key === Qt.Key_C && ctrlKey)) {
+            ctrl.finishAnnotation("copy")
+        } else if (event.key === Qt.Key_Delete || event.key === Qt.Key_Backspace) {
+            ctrl.deleteSelectedMark()
         } else if (event.key === Qt.Key_BracketLeft) {
-            ctrl.annotateWidth = Math.max(1, ctrl.annotateWidth - 1)
+            ctrl.setAnnotateWidth(ctrl.annotateWidth - 1)
         } else if (event.key === Qt.Key_BracketRight) {
-            ctrl.annotateWidth = Math.min(40, ctrl.annotateWidth + 1)
+            ctrl.setAnnotateWidth(ctrl.annotateWidth + 1)
         } else if (event.key === Qt.Key_Escape) {
-            ctrl.exitTool()
+            if (ctrl.selectedMark >= 0)
+                ctrl.selectedMark = -1
+            else
+                ctrl.exitTool()
         } else {
             return
         }
         event.accepted = true
     }
 
+    ScrollCapture {
+        id: scrollPanel
+        anchors.fill: parent
+        controller: freezeWindow.controller
+        screenX: freezeWindow.screenX
+        screenY: freezeWindow.screenY
+    }
+
     FocusScope {
         id: keyScope
         anchors.fill: parent
         focus: true
+        visible: !freezeWindow.controller.scrolling
 
         Component.onCompleted: keyScope.forceActiveFocus()
 
@@ -69,6 +98,14 @@ FreezeScreen {
             }
             function onVisibleChanged() {
                 if (freezeWindow.visible) keyScope.forceActiveFocus()
+            }
+        }
+
+        // Hidden while scrolling, the scope lost focus; take it back.
+        Connections {
+            target: freezeWindow.controller
+            function onScrollingChanged() {
+                if (!freezeWindow.controller.scrolling) keyScope.forceActiveFocus()
             }
         }
 
@@ -88,7 +125,18 @@ FreezeScreen {
             }
 
             switch (event.key) {
+            case Qt.Key_Tab:
+                if (freezeWindow.controller.mode === "window") {
+                    freezeWindow.controller.windowGridOpen = !freezeWindow.controller.windowGridOpen
+                    event.accepted = true
+                }
+                break
             case Qt.Key_Escape:
+                if (freezeWindow.controller.windowGridOpen) {
+                    freezeWindow.controller.windowGridOpen = false
+                    event.accepted = true
+                    break
+                }
                 freezeWindow.controller.exitTool()
                 event.accepted = true
                 break
@@ -112,15 +160,13 @@ FreezeScreen {
                 freezeWindow.controller.mode = "record"
                 event.accepted = true
                 break
+            case Qt.Key_6:
+                freezeWindow.controller.mode = "scroll"
+                event.accepted = true
+                break
             case Qt.Key_T:
                 if (freezeWindow.controller.mode === "analyze") {
                     freezeWindow.controller.analyzeEngine = "text"
-                    event.accepted = true
-                }
-                break
-            case Qt.Key_A:
-                if (freezeWindow.controller.mode === "analyze") {
-                    freezeWindow.controller.analyzeEngine = "ai"
                     event.accepted = true
                 }
                 break
@@ -141,6 +187,17 @@ FreezeScreen {
             case Qt.Key_S:
                 freezeWindow.controller.saveToDisk = !freezeWindow.controller.saveToDisk
                 event.accepted = true
+                break
+            case Qt.Key_A:
+                if ((event.modifiers & Qt.ControlModifier) && freezeWindow.controller.ocrActive) {
+                    freezeWindow.controller.liveSelectAll()
+                    event.accepted = true
+                    break
+                }
+                if (freezeWindow.controller.mode === "analyze") {
+                    freezeWindow.controller.analyzeEngine = "ai"
+                    event.accepted = true
+                }
                 break
             case Qt.Key_C:
                 if ((event.modifiers & Qt.ControlModifier) && freezeWindow.controller.ocrActive) {
@@ -188,6 +245,18 @@ FreezeScreen {
             controller: freezeWindow.controller
             screenX: freezeWindow.screenX
             screenY: freezeWindow.screenY
+            focusHome: keyScope
+        }
+
+        WindowGrid {
+            controller: freezeWindow.controller
+            visible: freezeWindow.controller.windowGridOpen
+                && freezeWindow.modelData === freezeWindow.controller.primaryScreen
+        }
+
+        WindowCapture {
+            visible: freezeWindow.modelData === freezeWindow.controller.primaryScreen
+            controller: freezeWindow.controller
         }
 
         WindowSelector {
@@ -206,15 +275,15 @@ FreezeScreen {
 
             globalSelectedWindows: freezeWindow.controller.selectedWindows
 
-            onRegionSelected: (x, y, width, height, openEditor) => {
-                // Clear multi-selection because user clicked a specific window to capture IT ONLY
+            onWindowPicked: (win, openEditor) => {
+                // A plain click captures that window only.
                 freezeWindow.controller.selectedWindows = []
                 freezeWindow.controller.selectedScreens = []
 
                 if (freezeWindow.controller.mode === "record")
-                    freezeWindow.controller.startRecording(x, y, width, height)
+                    freezeWindow.controller.startRecording(win.x, win.y, win.width, win.height)
                 else
-                    freezeWindow.controller.processScreenshot(x, y, width, height, openEditor)
+                    freezeWindow.controller.captureWindows([win], openEditor)
             }
             onCaptureRequested: (openEditor) => {
                 freezeWindow.controller.processScreenshot(0, 0, 0, 0, openEditor)

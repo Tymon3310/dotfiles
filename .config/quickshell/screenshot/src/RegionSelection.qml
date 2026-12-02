@@ -8,7 +8,7 @@ Item {
     required property var controller
     required property real screenX
     required property real screenY
-    visible: crossScreenSelector.controller.mode === "region" || crossScreenSelector.controller.mode === "analyze" || crossScreenSelector.controller.mode === "record"
+    visible: ["region", "analyze", "record", "scroll"].includes(crossScreenSelector.controller.mode)
     anchors.fill: parent
 
     property real localSelX: crossScreenSelector.controller.selectionX - crossScreenSelector.screenX
@@ -51,7 +51,7 @@ Item {
     // Canvas they replace repainted 2560x1440 in software on every pointer
     // move, on every screen.
     readonly property bool guidesOn: !controller.annotating
-    readonly property bool hoverGuides: guidesOn && !controller.isSelecting && regionMouseArea.containsMouse
+    readonly property bool hoverGuides: guidesOn && !controller.isSelecting && regionMouseArea.containsMouse && !(liveOn && hoveringWord)
     readonly property bool edgeGuides: guidesOn && !hoverGuides && clampedWidth > 0 && clampedHeight > 0
 
     component DashLine: Shape {
@@ -199,15 +199,126 @@ Item {
         }
     }
 
+    // Live Text: the words read from the screen. Hovering shows them,
+    // dragging across selects them, double click takes a word, triple
+    // click a line.
+    readonly property bool liveOn: controller.ocrActive && !controller.annotating
+    Repeater {
+        model: crossScreenSelector.liveOn ? crossScreenSelector.controller.liveWords : []
+
+        Rectangle {
+            required property var modelData
+            required property int index
+            readonly property bool selected: {
+                const c = crossScreenSelector.controller
+                return c.liveHasSelection && index >= Math.min(c.liveAnchor, c.liveCursor) && index <= Math.max(c.liveAnchor, c.liveCursor)
+            }
+            visible: x + width > 0 && x < crossScreenSelector.width && y + height > 0 && y < crossScreenSelector.height
+            x: modelData.x - crossScreenSelector.screenX - 2
+            y: modelData.y - crossScreenSelector.screenY - 2
+            width: modelData.width + 4
+            height: modelData.height + 4
+            radius: 3
+            z: 2
+            color: selected ? Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.42)
+                : Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, crossScreenSelector.controller.isSelecting ? 0 : 0.10)
+        }
+    }
+
+    // What a word selection holds, beside its last word.
+    Rectangle {
+        id: livePill
+        readonly property var ctrl: crossScreenSelector.controller
+        readonly property var last: ctrl.liveHasSelection ? ctrl.liveWords[Math.max(ctrl.liveAnchor, ctrl.liveCursor)] : null
+        readonly property real lx: last ? last.x + last.width - crossScreenSelector.screenX : 0
+        readonly property real ly: last ? last.y + last.height - crossScreenSelector.screenY : 0
+        visible: crossScreenSelector.liveOn && last !== null && !crossScreenSelector.wordDragging
+            && lx >= 0 && lx < crossScreenSelector.width && ly >= 0 && ly < crossScreenSelector.height
+        x: Math.max(10, Math.min(lx - width / 2, crossScreenSelector.width - width - 10))
+        y: ly + 10 + height < crossScreenSelector.height - 10 ? ly + 10 : ly - height - 30
+        z: 6
+        width: pillRow.implicitWidth + 20
+        height: 32
+        radius: 16
+        color: pillArea.containsMouse ? Theme.accentHover : Theme.accent
+
+        Row {
+            id: pillRow
+            anchors.centerIn: parent
+            spacing: 8
+            Text {
+                text: {
+                    const t = livePill.ctrl.liveSelectionText.replace(/\s+/g, " ")
+                    return t.length > 40 ? t.substring(0, 40) + "…" : t
+                }
+                color: Theme.accentText
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.fontSizeSmall
+            }
+            Text {
+                text: "Copy ⏎"
+                color: Theme.accentText
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.fontSizeSmall
+                font.weight: Font.DemiBold
+            }
+        }
+
+        MouseArea {
+            id: pillArea
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: livePill.ctrl.copyLiveSelection()
+        }
+    }
+
+    property bool wordDragging: false
+    property bool hoveringWord: false
+    property real lastPressTime: 0
+    property int pressCount: 0
+
     MouseArea {
         id: regionMouseArea
         anchors.fill: parent
         z: 3
         hoverEnabled: true
-        cursorShape: Qt.CrossCursor
         acceptedButtons: Qt.LeftButton
 
+        cursorShape: crossScreenSelector.liveOn && crossScreenSelector.hoveringWord ? Qt.IBeamCursor : Qt.CrossCursor
+
         onPressed: (mouse) => {
+            const ctrl = crossScreenSelector.controller
+            if (crossScreenSelector.liveOn) {
+                const gx = crossScreenSelector.screenX + mouse.x
+                const gy = crossScreenSelector.screenY + mouse.y
+                const now = Date.now()
+                crossScreenSelector.pressCount = now - crossScreenSelector.lastPressTime < 400 ? crossScreenSelector.pressCount + 1 : 1
+                crossScreenSelector.lastPressTime = now
+                const hit = ctrl.liveWordAt(gx, gy, false)
+                if (hit >= 0) {
+                    // The region selection gives way to the word selection.
+                    ctrl.globalStartX = ctrl.globalEndX = gx
+                    ctrl.globalStartY = ctrl.globalEndY = gy
+                    if (crossScreenSelector.pressCount >= 3) {
+                        ctrl.liveSelectLine(hit)
+                    } else if (crossScreenSelector.pressCount === 2) {
+                        ctrl.liveAnchor = hit
+                        ctrl.liveCursor = hit
+                    } else {
+                        if ((mouse.modifiers & Qt.ShiftModifier) && ctrl.liveAnchor >= 0)
+                            ctrl.liveCursor = hit
+                        else {
+                            ctrl.liveAnchor = hit
+                            ctrl.liveCursor = hit
+                        }
+                        crossScreenSelector.wordDragging = true
+                    }
+                    return
+                }
+                ctrl.liveAnchor = -1
+                ctrl.liveCursor = -1
+            }
             crossScreenSelector.controller.shiftHeld = (mouse.modifiers & Qt.ShiftModifier)
             crossScreenSelector.controller.isSelecting = true
             const globalX = crossScreenSelector.screenX + mouse.x
@@ -221,6 +332,17 @@ Item {
         onPositionChanged: (mouse) => {
             crossScreenSelector.mouseX = mouse.x
             crossScreenSelector.mouseY = mouse.y
+            if (crossScreenSelector.liveOn) {
+                const gx = crossScreenSelector.screenX + mouse.x
+                const gy = crossScreenSelector.screenY + mouse.y
+                if (crossScreenSelector.wordDragging) {
+                    const near = crossScreenSelector.controller.liveWordAt(gx, gy, true)
+                    if (near >= 0)
+                        crossScreenSelector.controller.liveCursor = near
+                    return
+                }
+                crossScreenSelector.hoveringWord = !pressed && crossScreenSelector.controller.liveWordAt(gx, gy, false) >= 0
+            }
 
             if (pressed) {
                 crossScreenSelector.controller.globalEndX = crossScreenSelector.screenX + mouse.x
@@ -230,6 +352,10 @@ Item {
 
         onReleased: (mouse) => {
             const ctrl = crossScreenSelector.controller
+            if (crossScreenSelector.wordDragging) {
+                crossScreenSelector.wordDragging = false
+                return
+            }
             ctrl.isSelecting = false
             if (ctrl.mode === "record") {
                 const w = ctrl.selectionWidth
@@ -255,6 +381,10 @@ Item {
                 } else {
                     ctrl.startRecording(ctrl.selectionX, ctrl.selectionY, w, h)
                 }
+                return
+            }
+            if (ctrl.mode === "scroll") {
+                ctrl.startScrollCapture(ctrl.selectionX, ctrl.selectionY, ctrl.selectionWidth, ctrl.selectionHeight)
                 return
             }
             // Text mode keeps the selection: its text is read live and copied

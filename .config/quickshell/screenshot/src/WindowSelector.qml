@@ -1,6 +1,7 @@
 import QtQuick
 import Quickshell.Hyprland
 import Quickshell.Io
+import Quickshell.Wayland
 
 Item {
     id: root
@@ -14,8 +15,8 @@ Item {
 
     property var globalSelectedWindows: []
 
-    signal checkHover(real mouseX, real mouseY)
     signal regionSelected(real x, real y, real width, real height, bool openEditor)
+    signal windowPicked(var windowInfo, bool openEditor)
     signal windowToggled(var windowInfo)  // Emit when ctrl+click to toggle
     signal captureRequested(bool openEditor)  // Emit when clicking on selected window
 
@@ -81,15 +82,14 @@ Item {
         stdout: StdioCollector {
             onStreamFinished: {
                 try {
-                    var clients = JSON.parse(this.text)
-                    var windows = []
-                    for (var i = 0; i < clients.length; i++) {
-                        var c = clients[i]
-                        if (c.workspace && root._visibleWsIds.indexOf(c.workspace.id) !== -1 && c.mapped !== false && !c.hidden) {
-                            windows.push({ lastIpcObject: c })
-                        }
-                    }
-                    root.windows = windows
+                    const clients = JSON.parse(this.text)
+                        .filter(c => c.workspace && root._visibleWsIds.indexOf(c.workspace.id) !== -1 && c.mapped !== false && !c.hidden)
+                    // hyprctl lists windows in creation order. Approximate the
+                    // stacking, topmost first: special workspace, fullscreen,
+                    // floating/pinned, then most recently focused.
+                    const layer = c => (c.workspace.id < 0 ? 8 : 0) + (c.fullscreen > 0 ? 4 : 0) + (c.floating || c.pinned ? 2 : 0)
+                    clients.sort((a, b) => layer(b) - layer(a) || a.focusHistoryID - b.focusHistoryID)
+                    root.windows = clients.map(c => ({ lastIpcObject: c }))
                 } catch (e) {
                     console.warn("WindowSelector: failed to parse clients:", e)
                 }
@@ -219,6 +219,15 @@ Item {
             }
 
             Text {
+                visible: root.stack.length > 1
+                anchors.horizontalCenter: parent.horizontalCenter
+                text: `${root.stackIndex + 1} / ${root.stack.length} · scroll for windows below`
+                color: Theme.textMuted
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.fontSizeLabel
+            }
+
+            Text {
                 anchors.horizontalCenter: parent.horizontalCenter
                 text: Math.round(root.selectionWidth) + " × " + Math.round(root.selectionHeight)
                 color: Theme.accent
@@ -271,50 +280,81 @@ Item {
         }
     }
 
-    Repeater {
-        model: root.windows
-
-        Item {
-            required property var modelData
-
-            Connections {
-                target: root
-
-                function onCheckHover(mouseX, mouseY) {
-                    if (!modelData || !modelData.lastIpcObject || !modelData.lastIpcObject.at || !modelData.lastIpcObject.size) return
-
-                    const monitorX = root.screenX
-                    const monitorY = root.screenY
-
-                    const windowX = modelData.lastIpcObject.at[0] - monitorX
-                    const windowY = modelData.lastIpcObject.at[1] - monitorY
-
-                    const width = modelData.lastIpcObject.size[0]
-                    const height = modelData.lastIpcObject.size[1]
-
-                    if (mouseX >= windowX && mouseX <= windowX + width && mouseY >= windowY && mouseY <= windowY + height) {
-                        selectionX = windowX
-                        selectionY = windowY
-                        selectionWidth = width
-                        selectionHeight = height
-                        hasSelection = true
-                        windowTitle = modelData.lastIpcObject.title || ""
-                        windowClass = modelData.lastIpcObject.class || ""
-                        
-                        // Store in GLOBAL coords for selection tracking
-                        hoveredWindow = {
-                            address: modelData.lastIpcObject.address,
-                            x: modelData.lastIpcObject.at[0],
-                            y: modelData.lastIpcObject.at[1],
-                            width: width,
-                            height: height,
-                            title: windowTitle,
-                            class: windowClass
-                        }
-                    }
-                }
-            }
+    function infoOf(c) {
+        return {
+            address: c.address,
+            x: c.at[0],
+            y: c.at[1],
+            width: c.size[0],
+            height: c.size[1],
+            title: c.title || "",
+            class: c.class || ""
         }
+    }
+
+    // Windows under the pointer, topmost first. The wheel walks down the
+    // stack, so a covered window can be picked: its capture comes from the
+    // compositor, not from the frozen screen.
+    property var stack: []
+    property int stackIndex: 0
+    function windowsAt(lx, ly) {
+        const gx = lx + root.screenX
+        const gy = ly + root.screenY
+        const hits = []
+        for (const w of root.windows) {
+            const c = w.lastIpcObject
+            if (c && c.at && c.size && gx >= c.at[0] && gx < c.at[0] + c.size[0] && gy >= c.at[1] && gy < c.at[1] + c.size[1])
+                hits.push(root.infoOf(c))
+        }
+        return hits
+    }
+    function setHover(info) {
+        root.hoveredWindow = info
+        root.hasSelection = info !== null
+        root.windowTitle = info ? info.title : ""
+        root.windowClass = info ? info.class : ""
+        if (info) {
+            root.selectionX = info.x - root.screenX
+            root.selectionY = info.y - root.screenY
+            root.selectionWidth = info.width
+            root.selectionHeight = info.height
+        }
+    }
+    property point lastPointer: Qt.point(-1, -1)
+    // The list arrives after the overlay: pick up a pointer already inside.
+    onWindowsChanged: if (lastPointer.x >= 0) updateHover(lastPointer.x, lastPointer.y)
+    function updateHover(lx, ly) {
+        root.lastPointer = Qt.point(lx, ly)
+        const hits = root.windowsAt(lx, ly)
+        const same = hits.length === root.stack.length && hits.every((h, i) => h.address === root.stack[i].address)
+        if (!same) {
+            root.stack = hits
+            root.stackIndex = 0
+        }
+        root.setHover(hits.length ? hits[Math.min(root.stackIndex, hits.length - 1)] : null)
+    }
+
+    // What the capture will hold: the window on its own, as the compositor
+    // has it (covered parts included, no border or shadow).
+    readonly property var hoveredToplevel: {
+        if (!root.hoveredWindow)
+            return null
+        const addr = root.hoveredWindow.address.replace(/^0x/, "")
+        const t = Hyprland.toplevels.values.find(t => t.address === addr)
+        return t ? t.wayland : null
+    }
+    ScreencopyView {
+        id: hoverPreview
+        visible: root.hasSelection && root.stackIndex > 0 && hasContent
+        x: root.selectionX
+        y: root.selectionY
+        width: root.selectionWidth
+        height: root.selectionHeight
+        captureSource: root.stackIndex > 0 ? root.hoveredToplevel : null
+        live: false
+        // See WindowGrid: blend translucent windows over the frozen screen.
+        layer.enabled: true
+        z: 0.5
     }
 
     MouseArea {
@@ -323,52 +363,31 @@ Item {
         z: 5
         hoverEnabled: true
 
-        onPositionChanged: (mouse) => {
-            // Reset hover before checking - will be set if hovering over a window
-            root.hasSelection = false
-            root.windowTitle = ""
-            root.windowClass = ""
-            root.hoveredWindow = null
-            root.checkHover(mouse.x, mouse.y)
-        }
+        onPositionChanged: (mouse) => root.updateHover(mouse.x, mouse.y)
 
         onExited: {
-            root.hasSelection = false
-            root.windowTitle = ""
-            root.windowClass = ""
-            root.hoveredWindow = null
+            root.lastPointer = Qt.point(-1, -1)
+            root.stack = []
+            root.setHover(null)
+        }
+
+        onWheel: (wheel) => {
+            if (root.stack.length < 2)
+                return
+            const step = wheel.angleDelta.y < 0 ? 1 : -1
+            root.stackIndex = (root.stackIndex + step + root.stack.length) % root.stack.length
+            root.setHover(root.stack[root.stackIndex])
         }
 
         onClicked: (mouse) => {
             const ctrlHeld = root.multiSelect && (mouse.modifiers & Qt.ControlModifier)
             const shiftHeld = (mouse.modifiers & Qt.ShiftModifier)
 
-            // Find topmost window at click position (last in list = on top)
-            var bestWindow = null
-            for (var i = root.windows.length - 1; i >= 0; i--) {
-                var w = root.windows[i]
-                if (!w || !w.lastIpcObject || !w.lastIpcObject.at || !w.lastIpcObject.size) continue
-                var windowX = w.lastIpcObject.at[0] - root.screenX
-                var windowY = w.lastIpcObject.at[1] - root.screenY
-                var width = w.lastIpcObject.size[0]
-                var height = w.lastIpcObject.size[1]
-                if (mouse.x >= windowX && mouse.x <= windowX + width && mouse.y >= windowY && mouse.y <= windowY + height) {
-                    bestWindow = w
-                    break
-                }
-            }
-
-            if (!bestWindow) return
-
-            const windowInfo = {
-                address: bestWindow.lastIpcObject.address,
-                x: bestWindow.lastIpcObject.at[0],
-                y: bestWindow.lastIpcObject.at[1],
-                width: bestWindow.lastIpcObject.size[0],
-                height: bestWindow.lastIpcObject.size[1],
-                title: bestWindow.lastIpcObject.title || "",
-                class: bestWindow.lastIpcObject.class || ""
-            }
+            if (root.stack.length === 0)
+                root.updateHover(mouse.x, mouse.y)
+            const windowInfo = root.hoveredWindow
+            if (!windowInfo)
+                return
 
             if (ctrlHeld) {
                 root.windowToggled(windowInfo)
@@ -377,10 +396,10 @@ Item {
                     if (isWindowSelectedGlobal(windowInfo)) {
                         root.captureRequested(shiftHeld)
                     } else {
-                        root.regionSelected(windowInfo.x, windowInfo.y, windowInfo.width, windowInfo.height, shiftHeld)
+                        root.windowPicked(windowInfo, shiftHeld)
                     }
                 } else {
-                    root.regionSelected(windowInfo.x, windowInfo.y, windowInfo.width, windowInfo.height, shiftHeld)
+                    root.windowPicked(windowInfo, shiftHeld)
                 }
             }
         }

@@ -186,7 +186,7 @@ Rectangle {
 
             Row {
                 id: saveRow
-                opacity: (bottomNotch.controller.mode === "region" || bottomNotch.controller.mode === "window" || bottomNotch.controller.mode === "screen") ? 1 : 0
+                opacity: ["region", "window", "screen", "scroll"].includes(bottomNotch.controller.mode) ? 1 : 0
                 visible: opacity > 0
                 spacing: 10
                 anchors.verticalCenter: parent.verticalCenter
@@ -275,7 +275,7 @@ Rectangle {
                     }
 
                     Text {
-                        text: "Shift+click for editor"
+                        text: bottomNotch.controller.mode === "scroll" ? "Drag over the part that scrolls" : "Shift+click for editor"
                         color: Theme.textMuted
                         font.family: Theme.fontFamily
                         font.pixelSize: Theme.fontSizeLabel
@@ -283,7 +283,7 @@ Rectangle {
 
                     Text {
                         visible: bottomNotch.controller.mode === "window" || bottomNotch.controller.mode === "screen"
-                        text: "Ctrl+click to multi-select"
+                        text: bottomNotch.controller.mode === "window" ? "Ctrl+click multi · Tab all windows" : "Ctrl+click to multi-select"
                         color: Theme.textMuted
                         font.family: Theme.fontFamily
                         font.pixelSize: Theme.fontSizeLabel

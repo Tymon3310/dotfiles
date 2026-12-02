@@ -9,6 +9,9 @@ Scope {
 
     property string externalTimestamp: ""
     property bool isLoadedDynamically: false
+    // Edit this image instead of capturing (the thumbnail's Edit).
+    property string editImagePath: ""
+    property size editImageSize: Qt.size(0, 0)
     signal finished()
 
     function exitTool() {
@@ -36,7 +39,8 @@ Scope {
         { mode: "window", icon: "window", label: "Window" },
         { mode: "screen", icon: "screen", label: "Screen" },
         { mode: "analyze", icon: "analyze", label: "Analyze" },
-        { mode: "record", icon: "record", label: "Record" }
+        { mode: "record", icon: "record", label: "Record" },
+        { mode: "scroll", icon: "scroll", label: "Scroll" }
     ]
     property string analyzeEngine: "text"
     property string aiSystemPrompt: "You are a concise desktop assistant. Your output goes directly to a system notification and the clipboard. Rules:
@@ -100,6 +104,7 @@ Scope {
 
     // Recording is single-target only: drop any multi-selection.
     onModeChanged: {
+        windowGridOpen = false
         if (mode === "record") {
             selectedWindows = []
             selectedScreens = []
@@ -108,6 +113,7 @@ Scope {
             annotating = false
     }
     readonly property int windowMultiSelectCount: root.selectedWindows.length
+    property bool windowGridOpen: false
 
     property real selectionX: Math.min(globalStartX, globalEndX)
     property real selectionY: Math.min(globalStartY, globalEndY)
@@ -136,7 +142,7 @@ Scope {
         const envMode = root.isLoadedDynamically ? "" : (Quickshell.env("QS_MODE") || "")
         const envInstant = root.isLoadedDynamically ? "" : (Quickshell.env("QS_INSTANT") || "")
         const envId = root.isLoadedDynamically ? "" : (Quickshell.env("QS_ID") || "")
-        const validModes = ["region", "window", "screen", "analyze", "record"]
+        const validModes = ["region", "window", "screen", "scroll", "analyze", "record"]
         if (validModes.includes(envMode)) {
             root.mode = envMode
         }
@@ -333,6 +339,18 @@ Scope {
     }
 
     Process {
+        id: editCopy
+        property string target: ""
+        onExited: code => {
+            if (code !== 0) {
+                root.exitTool()
+                return
+            }
+            root.startImageEditor(target, root.editImageSize.width, root.editImageSize.height)
+        }
+    }
+
+    Process {
         id: qrScanProcess
         running: false
 
@@ -384,13 +402,17 @@ Scope {
     property bool ocrBusy: false
     property bool ocrCopyPending: false
     property int ocrSeq: 0
-    property string ocrPendingLine: ""
+    property var ocrPending: []
+    property bool ocrStarting: false
 
     onSelectionXChanged: ocrDebounce.restart()
     onSelectionYChanged: ocrDebounce.restart()
     onSelectionWidthChanged: ocrDebounce.restart()
     onSelectionHeightChanged: ocrDebounce.restart()
-    onOcrActiveChanged: ocrDebounce.restart()
+    onOcrActiveChanged: {
+        ocrDebounce.restart()
+        root.requestLiveWords()
+    }
 
     Timer {
         id: ocrDebounce
@@ -407,25 +429,146 @@ Scope {
         const x = Math.round(root.selectionX - root.minScreenX)
         const y = Math.round(root.selectionY - root.minScreenY)
         const line = `${root.ocrSeq} ${x} ${y} ${Math.round(root.selectionWidth)} ${Math.round(root.selectionHeight)}\n`
+        root.ocrWrite(line)
+    }
+
+    function ocrWrite(line): void {
         if (ocrProcess.running) {
             ocrProcess.write(line)
         } else {
-            root.ocrPendingLine = line
-            ocrProcess.command = ["python3", "-I", Qt.resolvedUrl("src/ocr.py").toString().replace("file://", ""), root.tempPath]
-            ocrProcess.running = true
+            root.ocrPending = root.ocrPending.concat([line])
+            if (!root.ocrStarting) {
+                root.ocrStarting = true
+                ocrProcess.command = ["python3", "-I", Qt.resolvedUrl("src/ocr.py").toString().replace("file://", ""), root.tempPath]
+                ocrProcess.running = true
+            }
         }
+    }
+
+    // Live Text: every word on the screens, read once per open (one request
+    // per screen), in global coordinates and reading order. Dragging over
+    // words selects them like text in a document.
+    property var liveWords: []           // {x, y, width, height, text, line}
+    property int liveAnchor: -1
+    property int liveCursor: -1
+    property bool liveRequested: false
+    property var _liveRequests: ({})     // seq -> line offset base
+    property int _liveSeq: 1000000
+    readonly property bool liveHasSelection: liveAnchor >= 0 && liveCursor >= 0
+    readonly property string liveSelectionText: {
+        if (!liveHasSelection)
+            return ""
+        const a = Math.min(liveAnchor, liveCursor)
+        const b = Math.max(liveAnchor, liveCursor)
+        let out = ""
+        for (let i = a; i <= b; i++) {
+            const w = root.liveWords[i]
+            if (!w)
+                continue
+            if (i > a)
+                out += w.line !== root.liveWords[i - 1].line ? "\n" : " "
+            out += w.text
+        }
+        return out
+    }
+
+    function requestLiveWords(): void {
+        if (!root.ocrActive || !root.ready || !root.tempPath || root.liveRequested)
+            return
+        root.liveRequested = true
+        const screens = Quickshell.screens.slice().sort((a, b) => a.x - b.x || a.y - b.y)
+        const reqs = {}
+        for (let i = 0; i < screens.length; i++) {
+            const s = screens[i]
+            const seq = root._liveSeq++
+            reqs[seq] = { order: i, words: null }
+            root.ocrWrite(`${seq} words ${s.x - root.minScreenX} ${s.y - root.minScreenY} ${s.width} ${s.height}\n`)
+        }
+        root._liveRequests = reqs
+    }
+
+    // Screens answer in any order; words are kept in screen order so
+    // indices follow reading order across them.
+    function liveWordsArrived(seq, words): void {
+        const req = root._liveRequests[seq]
+        if (!req)
+            return
+        req.words = words || []
+        const ordered = Object.values(root._liveRequests).sort((a, b) => a.order - b.order)
+        const all = []
+        let lineBase = 0
+        for (const r of ordered) {
+            if (!r.words)
+                continue
+            let maxLine = -1
+            for (const w of r.words) {
+                all.push({ x: w.x + root.minScreenX, y: w.y + root.minScreenY, width: w.w, height: w.h,
+                           text: w.text, line: lineBase + w.line })
+                maxLine = Math.max(maxLine, w.line)
+            }
+            lineBase += maxLine + 1
+        }
+        root.liveAnchor = -1
+        root.liveCursor = -1
+        root.liveWords = all
+    }
+
+    function liveWordAt(gx, gy, nearest): int {
+        let best = -1
+        let bestD = Infinity
+        for (let i = 0; i < root.liveWords.length; i++) {
+            const w = root.liveWords[i]
+            const dx = Math.max(w.x - gx, 0, gx - (w.x + w.width))
+            const dy = Math.max(w.y - gy, 0, gy - (w.y + w.height))
+            if (dx === 0 && dy === 0)
+                return i
+            // Same-line words win over closer words on other lines.
+            const d = dx + dy * 4
+            if (d < bestD) {
+                bestD = d
+                best = i
+            }
+        }
+        return nearest ? best : -1
+    }
+
+    function liveSelectLine(index): void {
+        const line = root.liveWords[index].line
+        let a = index, b = index
+        while (a > 0 && root.liveWords[a - 1].line === line) a--
+        while (b < root.liveWords.length - 1 && root.liveWords[b + 1].line === line) b++
+        root.liveAnchor = a
+        root.liveCursor = b
+    }
+
+    function liveSelectAll(): void {
+        if (root.liveWords.length === 0)
+            return
+        root.liveAnchor = 0
+        root.liveCursor = root.liveWords.length - 1
+    }
+
+    function copyLiveSelection(): void {
+        const text = root.liveSelectionText
+        if (!text)
+            return
+        Quickshell.execDetached(["sh", "-c",
+            'printf "%s" "$1" | wl-copy --type text/plain && notify-send -a Screenshot "Text copied" "$1"',
+            "sh", text])
+        root.exitTool()
     }
 
     Process {
         id: ocrProcess
         stdinEnabled: true
         onStarted: {
-            if (root.ocrPendingLine) {
-                ocrProcess.write(root.ocrPendingLine)
-                root.ocrPendingLine = ""
-            }
+            root.ocrStarting = false
+            for (const line of root.ocrPending)
+                ocrProcess.write(line)
+            root.ocrPending = []
         }
         onExited: (code, status) => {
+            root.ocrStarting = false
             if (root.ocrBusy) {
                 root.ocrBusy = false
                 root.ocrError = "OCR worker exited"
@@ -436,6 +579,10 @@ Scope {
             onRead: data => {
                 let result
                 try { result = JSON.parse(data) } catch (e) { return }
+                if (result.seq in root._liveRequests) {
+                    root.liveWordsArrived(result.seq, result.words)
+                    return
+                }
                 if (result.seq !== root.ocrSeq)
                     return
                 root.ocrBusy = false
@@ -451,6 +598,10 @@ Scope {
     }
 
     function copyOcrText(): void {
+        if (root.ocrActive && root.liveHasSelection) {
+            root.copyLiveSelection()
+            return
+        }
         if (!root.ocrActive || !root.ocrHasSelection)
             return
         if (root.ocrBusy || ocrDebounce.running) {
@@ -466,66 +617,197 @@ Scope {
         root.exitTool()
     }
 
-    // Built-in annotation (replaces satty): Shift+select keeps the frozen
-    // screen up with a tool bar; marks are kept in global coordinates and
-    // drawn into the crop by ImageMagick on export, at full resolution.
+    // Editor (Shift+select, Shift+click). Marks live in source coordinates:
+    // global screen coordinates when editing the frozen screens, image
+    // pixels when editing an image (editorImage, e.g. a scrolling capture).
+    // The view shows the source at editorZoom with editorOrigin at the
+    // viewport's top-left; a screen edit at zoom 1 sits exactly in place.
+    // On export, magick blurs the base and the editor's own drawing of the
+    // marks is composited on top, so text and numbers look as on screen.
     property bool annotating: false
-    property var annotationRect: null        // {x, y, width, height}, global
-    // Multi-selection: the windows/screens inside annotationRect that the
-    // result keeps (the rest of the box stays transparent). Empty: all of it.
-    property var annotationItems: []
-    property var annotations: []             // {tool, color, width, points: [[x, y], ...]}
+    property var annotationRect: null        // the crop {x, y, width, height}
+    // Drawn over the base: windows from their own captures, or multi-picks
+    // (the rest of the box stays transparent).
+    property var annotationItems: []         // [{x, y, width, height, source}]
+    property string editorImage: ""
+    property var editorViewport: null        // global rect showing the source
+    property real editorZoom: 1
+    property real editorMinZoom: 1
+    property real editorOriginX: 0
+    property real editorOriginY: 0
+    property var annotations: []             // {tool, color, width, points: [[x, y], ...], text?}
+    property var undoStack: []
     property var redoStack: []
+    property int selectedMark: -1
     property string annotateTool: "pen"
     property string annotateColor: "#ff453a"
     property int annotateWidth: 4
     readonly property var annotateTools: [
-        { id: "pen", glyph: "✎", label: "Pen" },
-        { id: "highlighter", glyph: "▍", label: "Highlighter" },
-        { id: "line", glyph: "╱", label: "Line" },
-        { id: "arrow", glyph: "↗", label: "Arrow" },
-        { id: "rect", glyph: "▭", label: "Rectangle" },
-        { id: "ellipse", glyph: "◯", label: "Ellipse" },
-        { id: "blur", glyph: "▒", label: "Blur" },
-        { id: "cover", glyph: "■", label: "Cover" }
+        { id: "select", glyph: "↖", label: "Select / move", key: "V" },
+        { id: "pen", glyph: "✎", label: "Pen", key: "P" },
+        { id: "highlighter", glyph: "▍", label: "Highlighter", key: "H" },
+        { id: "line", glyph: "╱", label: "Line", key: "L" },
+        { id: "arrow", glyph: "↗", label: "Arrow", key: "A" },
+        { id: "rect", glyph: "▭", label: "Rectangle", key: "R" },
+        { id: "fill", glyph: "▬", label: "Filled box", key: "F" },
+        { id: "ellipse", glyph: "◯", label: "Ellipse", key: "E" },
+        { id: "text", glyph: "T", label: "Text", key: "T" },
+        { id: "counter", glyph: "①", label: "Number", key: "N" },
+        { id: "spotlight", glyph: "◐", label: "Spotlight", key: "S" },
+        { id: "blur", glyph: "▒", label: "Blur", key: "B" },
+        { id: "cover", glyph: "■", label: "Cover", key: "X" }
     ]
+    // 1-8 keep picking the tools they always did.
+    readonly property var digitTools: ["pen", "highlighter", "line", "arrow", "rect", "ellipse", "blur", "cover"]
     readonly property var annotateColors: ["#ff453a", "#ffd60a", "#32d74b", "#0a84ff", "#ffffff", "#000000"]
 
+    readonly property bool editingScreen: root.annotating && root.editorImage === ""
+    // Crop handles: screen edits at zoom 1, not window shots.
+    readonly property bool editorResizable: root.editingScreen && root.editorZoom === 1 && root.annotationItems.length === 0
+
     function startAnnotating(x, y, width, height, items): void {
-        root.annotationRect = { x: x, y: y, width: width, height: height }
-        root.annotationItems = items && items.length > 1 ? items : []
+        root.annotationItems = items && (items.length > 1 || items.some(it => it.source)) ? items : []
+        root.editorImage = ""
         root.selectedWindows = []
         root.selectedScreens = []
         root.annotations = []
+        root.undoStack = []
         root.redoStack = []
+        root.selectedMark = -1
         // The region layer draws the dimmed frame around the selection.
         root.mode = "region"
-        root.globalStartX = x
-        root.globalStartY = y
-        root.globalEndX = x + width
-        root.globalEndY = y + height
+        root.setEditorRect({ x: x, y: y, width: width, height: height })
         root.annotating = true
     }
 
-    function addAnnotation(mark): void {
-        root.annotations = root.annotations.concat([mark])
+    // Edit an image file (a scrolling capture): shown fitted on the primary
+    // screen, scrolled with the wheel when taller.
+    function startImageEditor(path, imgW, imgH): void {
+        const scr = root.primaryScreen
+        const availW = scr.width - 160
+        const availH = scr.height - 220
+        const zoom = Math.min(1, availW / imgW)
+        const vw = imgW * zoom
+        const vh = Math.min(availH, imgH * zoom)
+        root.editorImage = path
+        root.annotationItems = []
+        root.annotations = []
+        root.undoStack = []
         root.redoStack = []
+        root.selectedMark = -1
+        root.annotationRect = { x: 0, y: 0, width: imgW, height: imgH }
+        root.editorViewport = { x: scr.x + (scr.width - vw) / 2, y: scr.y + (scr.height - 90 - vh) / 2, width: vw, height: vh }
+        root.editorZoom = zoom
+        root.editorMinZoom = zoom
+        root.editorOriginX = 0
+        root.editorOriginY = 0
+        root.mode = "region"
+        root.globalStartX = root.globalStartY = root.globalEndX = root.globalEndY = 0
+        root.annotating = true
+    }
+
+    // Screen edits: the crop is also the viewport (resized by the handles).
+    function setEditorRect(r): void {
+        root.annotationRect = r
+        root.editorViewport = r
+        root.editorZoom = 1
+        root.editorMinZoom = 1
+        root.editorOriginX = r.x
+        root.editorOriginY = r.y
+        root.globalStartX = r.x
+        root.globalStartY = r.y
+        root.globalEndX = r.x + r.width
+        root.globalEndY = r.y + r.height
+    }
+
+    // Zoom about a global point; the origin stays inside the crop.
+    function zoomEditor(factor, gx, gy): void {
+        const vp = root.editorViewport
+        const z0 = root.editorZoom
+        const z = Math.max(root.editorMinZoom, Math.min(8, z0 * factor))
+        const sx = root.editorOriginX + (gx - vp.x) / z0
+        const sy = root.editorOriginY + (gy - vp.y) / z0
+        root.editorZoom = z
+        root.panEditorTo(sx - (gx - vp.x) / z, sy - (gy - vp.y) / z)
+    }
+
+    function panEditorTo(ox, oy): void {
+        const r = root.annotationRect
+        const vp = root.editorViewport
+        const z = root.editorZoom
+        root.editorOriginX = Math.max(r.x, Math.min(r.x + r.width - vp.width / z, ox))
+        root.editorOriginY = Math.max(r.y, Math.min(r.y + r.height - vp.height / z, oy))
+    }
+
+    readonly property bool editorCanPan: root.annotating && root.annotationRect && root.editorViewport
+        && (root.annotationRect.width * root.editorZoom > root.editorViewport.width + 0.5
+            || root.annotationRect.height * root.editorZoom > root.editorViewport.height + 0.5)
+
+    function resetEditorZoom(): void {
+        if (root.editingScreen)
+            root.setEditorRect(root.annotationRect)
+        else {
+            root.editorZoom = root.editorMinZoom
+            root.panEditorTo(0, 0)
+        }
+    }
+
+    function commitMarks(marks): void {
+        root.undoStack = root.undoStack.concat([root.annotations])
+        root.redoStack = []
+        root.annotations = marks
+    }
+
+    function addAnnotation(mark): void {
+        root.commitMarks(root.annotations.concat([mark]))
+    }
+
+    function replaceMark(index, mark): void {
+        const marks = root.annotations.slice()
+        marks[index] = mark
+        root.commitMarks(marks)
+    }
+
+    function deleteSelectedMark(): void {
+        if (root.selectedMark < 0 || root.selectedMark >= root.annotations.length)
+            return
+        const marks = root.annotations.slice()
+        marks.splice(root.selectedMark, 1)
+        root.selectedMark = -1
+        root.commitMarks(marks)
     }
 
     function undoAnnotation(): void {
-        if (root.annotations.length === 0)
+        if (root.undoStack.length === 0)
             return
-        const last = root.annotations[root.annotations.length - 1]
-        root.annotations = root.annotations.slice(0, -1)
-        root.redoStack = root.redoStack.concat([last])
+        root.redoStack = root.redoStack.concat([root.annotations])
+        root.annotations = root.undoStack[root.undoStack.length - 1]
+        root.undoStack = root.undoStack.slice(0, -1)
+        root.selectedMark = -1
     }
 
     function redoAnnotation(): void {
         if (root.redoStack.length === 0)
             return
-        const mark = root.redoStack[root.redoStack.length - 1]
+        root.undoStack = root.undoStack.concat([root.annotations])
+        root.annotations = root.redoStack[root.redoStack.length - 1]
         root.redoStack = root.redoStack.slice(0, -1)
-        root.annotations = root.annotations.concat([mark])
+        root.selectedMark = -1
+    }
+
+    // Colour and width also restyle the selected mark.
+    function setAnnotateColor(color): void {
+        root.annotateColor = color
+        const m = root.annotations[root.selectedMark]
+        if (m && m.color !== color)
+            root.replaceMark(root.selectedMark, Object.assign({}, m, { color: color }))
+    }
+
+    function setAnnotateWidth(width): void {
+        root.annotateWidth = Math.max(1, Math.min(40, width))
+        const m = root.annotations[root.selectedMark]
+        if (m && m.width !== root.annotateWidth && m.tool !== "blur" && m.tool !== "cover" && m.tool !== "spotlight")
+            root.replaceMark(root.selectedMark, Object.assign({}, m, { width: root.annotateWidth }))
     }
 
     // Arrow head: tip plus the two back corners, and where the shaft stops.
@@ -542,90 +824,339 @@ Scope {
         }
     }
 
-    function annotationMvg(mark, ox, oy): string {
-        const p = mark.points.map(pt => [Math.round((pt[0] - ox) * 10) / 10, Math.round((pt[1] - oy) * 10) / 10])
-        const a = p[0]
-        const b = p[p.length - 1]
-        const color = `'${mark.color}'`
-        const stroke = `stroke ${color} stroke-width ${mark.width} fill none stroke-linecap round stroke-linejoin round`
-        const pathOf = pts => "path 'M " + pts.map(q => `${q[0]},${q[1]}`).join(" L ") + (pts.length === 1 ? ` L ${pts[0][0]},${pts[0][1]}` : "") + "'"
-        switch (mark.tool) {
-        case "pen":
-            return `${stroke} ${pathOf(p)}`
-        case "highlighter":
-            return `stroke ${color} stroke-opacity 0.4 stroke-width ${mark.width * 4} fill none stroke-linecap round stroke-linejoin round ${pathOf(p)}`
-        case "line":
-            return `${stroke} ${pathOf([a, b])}`
-        case "arrow": {
-            const g = root.arrowGeometry(a[0], a[1], b[0], b[1], mark.width)
-            return `${stroke} ${pathOf([a, g.shaftEnd])} fill ${color} stroke none polygon ${g.tip.join(",")} ${g.left.join(",")} ${g.right.join(",")}`
-        }
-        case "rect":
-            return `stroke ${color} stroke-width ${mark.width} fill none stroke-linejoin round rectangle ${Math.min(a[0], b[0])},${Math.min(a[1], b[1])} ${Math.max(a[0], b[0])},${Math.max(a[1], b[1])}`
-        case "ellipse":
-            return `stroke ${color} stroke-width ${mark.width} fill none ellipse ${(a[0] + b[0]) / 2},${(a[1] + b[1]) / 2} ${Math.abs(b[0] - a[0]) / 2},${Math.abs(b[1] - a[1]) / 2} 0,360`
-        case "cover":
-            return `fill black stroke none rectangle ${Math.min(a[0], b[0])},${Math.min(a[1], b[1])} ${Math.max(a[0], b[0])},${Math.max(a[1], b[1])}`
-        }
-        return ""
+    // Export: the primary screen's editor paints the marks into
+    // overlayPath, then overlayReady() builds the PNG.
+    signal requestOverlay(string path)
+    property var _pendingFinish: null
+
+    // how: "copy", "save" or "pin"
+    function finishAnnotation(how): void {
+        const r = root.annotationRect
+        if (!r || root._pendingFinish)
+            return
+        const path = `/tmp/quickshell-screenshot-${root.captureStamp}-overlay-${Date.now()}.png`
+        root._pendingFinish = { how: how, path: path }
+        root.selectedMark = -1
+        root.requestOverlay(path)
     }
 
-    // Blurs go first, as on screen, where they sit under the drawn marks.
-    function annotationArgs(ox, oy): var {
-        const args = []
+    function overlayReady(ok): void {
+        const finish = root._pendingFinish
+        root._pendingFinish = null
+        if (!finish)
+            return
+        const r = root.annotationRect
+        const w = Math.round(r.width)
+        const h = Math.round(r.height)
+        let args
+        if (root.editorImage)
+            args = [root.editorImage, "-crop", `${w}x${h}+${Math.round(r.x)}+${Math.round(r.y)}`, "+repage"]
+        else if (root.annotationItems.length > 0)
+            args = root.composeArgs(root.annotationItems, r)
+        else
+            args = [root.tempPath, "-crop", `${w}x${h}+${Math.round(r.x - root.minScreenX)}+${Math.round(r.y - root.minScreenY)}`, "+repage"]
         for (const mark of root.annotations) {
             if (mark.tool !== "blur")
                 continue
             const a = mark.points[0]
             const b = mark.points[mark.points.length - 1]
-            const x = Math.round(Math.min(a[0], b[0]) - ox)
-            const y = Math.round(Math.min(a[1], b[1]) - oy)
-            const w = Math.round(Math.abs(b[0] - a[0]))
-            const h = Math.round(Math.abs(b[1] - a[1]))
-            if (w > 1 && h > 1)
-                args.push("-region", `${w}x${h}+${x}+${y}`, "-blur", "0x14", "+region")
+            const bw = Math.round(Math.abs(b[0] - a[0]))
+            const bh = Math.round(Math.abs(b[1] - a[1]))
+            if (bw > 1 && bh > 1)
+                args.push("-region", `${bw}x${bh}+${Math.round(Math.min(a[0], b[0]) - r.x)}+${Math.round(Math.min(a[1], b[1]) - r.y)}`, "-blur", "0x14", "+region")
         }
-        for (const mark of root.annotations) {
-            const mvg = root.annotationMvg(mark, ox, oy)
-            if (mvg)
-                args.push("-draw", mvg)
+        if (ok) {
+            args.push(finish.path, "-composite")
+            root.windowFiles = root.windowFiles.concat([finish.path])
+        } else {
+            console.warn("[Screenshot] Could not render the marks; exporting without them")
+        }
+        if (root.editorImage)
+            root.windowFiles = root.windowFiles.concat([root.editorImage])
+        const vp = root.editorViewport
+        root.exportImage(args, finish.how === "save", finish.how === "pin" ? { x: vp.x, y: vp.y } : null)
+    }
+
+    // Window shots come from the compositor (toplevel export): the window on
+    // its own, covered parts included, without border or shadow. A
+    // WindowCapture item on the primary overlay grabs each job to `path`.
+    property var windowJobs: []              // [{address, path}]
+    property var windowFiles: []             // to delete unless handed to an export
+    property var _windowCallback: null
+    property int _windowJobSeq: 0
+
+    function captureWindowImages(wins, callback): void {
+        const jobs = wins.map(w => ({
+            address: String(w.address).replace(/^0x/, ""),
+            path: `/tmp/quickshell-screenshot-${root.captureStamp}-win${root._windowJobSeq++}.ppm`
+        }))
+        root._windowCallback = { pending: jobs.length, results: {}, callback: callback }
+        root.windowFiles = root.windowFiles.concat(jobs.map(j => j.path))
+        root.windowJobs = jobs
+        windowJobTimeout.restart()
+    }
+
+    function windowCaptured(job, ok): void {
+        const cb = root._windowCallback
+        if (!cb || !(job.address in cb.results) && cb.pending <= 0)
+            return
+        if (!(job.address in cb.results)) {
+            cb.results[job.address] = ok ? job.path : ""
+            cb.pending -= 1
+        }
+        if (cb.pending === 0)
+            root._finishWindowJobs()
+    }
+
+    function _finishWindowJobs(): void {
+        const cb = root._windowCallback
+        root._windowCallback = null
+        root.windowJobs = []
+        windowJobTimeout.stop()
+        if (cb)
+            cb.callback(cb.results)
+    }
+
+    // A window that never sends a frame (gone, or not a toplevel Hyprland
+    // exports) falls back to the frozen screen instead of hanging the tool.
+    Timer {
+        id: windowJobTimeout
+        interval: 1500
+        onTriggered: root._finishWindowJobs()
+    }
+
+    // One or more windows, each from its own capture (else cropped from
+    // the frozen screen), laid out where they are on screen.
+    function captureWindows(wins, openEditor): void {
+        if (!root.ready) {
+            root.pendingAction = { windows: wins, openEditor: openEditor }
+            return
+        }
+        root.ready = false
+        root.captureWindowImages(wins, results => {
+            root.ready = true
+            const items = wins.map(w => {
+                const source = results[String(w.address).replace(/^0x/, "")] || ""
+                return { x: w.x, y: w.y, width: w.width, height: w.height, source: source }
+            })
+            root.finishItems(items, openEditor)
+        })
+    }
+
+    // magick arguments that build the picture of `items` inside `r`.
+    function composeArgs(items, r): var {
+        const args = ["-size", `${Math.round(r.width)}x${Math.round(r.height)}`, "xc:none"]
+        for (const item of items) {
+            const w = Math.round(item.width)
+            const h = Math.round(item.height)
+            if (item.source)
+                args.push("(", item.source, "-resize", `${w}x${h}!`, ")")
+            else
+                args.push("(", root.tempPath, "-crop", `${w}x${h}+${Math.round(item.x - root.minScreenX)}+${Math.round(item.y - root.minScreenY)}`, "+repage", ")")
+            args.push("-geometry", `+${Math.round(item.x - r.x)}+${Math.round(item.y - r.y)}`, "-composite")
         }
         return args
     }
 
-    function finishAnnotation(save): void {
-        const r = root.annotationRect
-        if (!r || !root.tempPath)
-            return
-        const cropX = Math.round(r.x - root.minScreenX)
-        const cropY = Math.round(r.y - root.minScreenY)
-        const picturesDir = Quickshell.env("SCREENSHOT_DIR") || Quickshell.env("XDG_SCREENSHOTS_DIR") || Quickshell.env("XDG_PICTURES_DIR") || (Quickshell.env("HOME") + "/Pictures")
-        const timestamp = Qt.formatDateTime(new Date(), "yyyy-MM-dd_hh-mm-ss")
-        const keep = save || root.saveToDisk
-        const out = keep ? `${picturesDir}/screenshot-${timestamp}.png` : Quickshell.cachePath(`screenshot-annotated-${Date.now()}.png`)
-        let base = [root.tempPath, "-crop", `${Math.round(r.width)}x${Math.round(r.height)}+${cropX}+${cropY}`, "+repage"]
-        if (root.annotationItems.length > 0) {
-            base = ["-size", `${Math.round(r.width)}x${Math.round(r.height)}`, "xc:none"]
-            for (const item of root.annotationItems) {
-                base.push("(", root.tempPath,
-                          "-crop", `${Math.round(item.width)}x${Math.round(item.height)}+${Math.round(item.x - root.minScreenX)}+${Math.round(item.y - root.minScreenY)}`,
-                          "+repage", ")",
-                          "-geometry", `+${Math.round(item.x - r.x)}+${Math.round(item.y - r.y)}`, "-composite")
-            }
+    function boundsOf(items): var {
+        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
+        for (const it of items) {
+            minX = Math.min(minX, it.x)
+            minY = Math.min(minY, it.y)
+            maxX = Math.max(maxX, it.x + it.width)
+            maxY = Math.max(maxY, it.y + it.height)
         }
-        const magickArgs = base.concat(root.annotationArgs(r.x, r.y))
-        // $1 output, $2 temp capture, $3 keep (1/0), rest: magick arguments.
-        const script = 'out=$1; tmp=$2; keep=$3; shift 3; mkdir -p "$(dirname "$out")" && ' +
-            'magick "$@" -depth 8 -define png:compression-level=1 "$out" && wl-copy --type image/png < "$out" && ' +
-            '{ if [ "$keep" = 1 ]; then ' +
-            '( if [ "$(notify-send "Screenshot saved" "$(basename "$out") · copied" -a Screenshot -h "string:image-path:$out" --action=default=Open --wait)" = default ]; then xdg-open "$out"; fi ) & ' +
-            'else notify-send "Screenshot copied" -a Screenshot; rm -f "$out"; fi; } ; ' +
-            'paplay /usr/share/sounds/freedesktop/stereo/camera-shutter.oga; rm -f "$tmp"'
-        Quickshell.execDetached(["sh", "-c", script, "sh", out, root.tempPath, keep ? "1" : "0"].concat(magickArgs))
-        root.annotating = false
+        return { x: minX, y: minY, width: maxX - minX, height: maxY - minY }
+    }
+
+    function finishItems(items, openEditor): void {
+        const r = root.boundsOf(items)
+        if (openEditor) {
+            root.startAnnotating(r.x, r.y, r.width, r.height, items)
+            return
+        }
+        root.exportImage(root.composeArgs(items, r), false, null)
+    }
+
+    readonly property string picturesDir: Quickshell.env("SCREENSHOT_DIR") || Quickshell.env("XDG_SCREENSHOTS_DIR") || Quickshell.env("XDG_PICTURES_DIR") || (Quickshell.env("HOME") + "/Pictures")
+
+    // Every image result ends here: magick builds the PNG from `magickArgs`,
+    // it goes to the clipboard (the previous clipboard is kept, so a
+    // discarded shot can put it back), and the thumbnail in the main shell
+    // takes over; run standalone, a notification does. The capture files go
+    // with it and are deleted once the PNG is written.
+    function exportImage(magickArgs, forceSave, pinAt): void {
+        const keep = forceSave || root.saveToDisk
+        const stamp = Qt.formatDateTime(new Date(), "yyyy-MM-dd_hh-mm-ss")
+        const out = keep ? `${root.picturesDir}/screenshot-${stamp}.png`
+                         : Quickshell.cachePath(`screenshot-${Date.now()}.png`)
+        const doomed = [root.tempPath].concat(root.windowFiles).filter(f => f)
+        // thumb: "pin X Y" pins the result there, "1" shows the thumbnail.
+        const thumb = !root.isLoadedDynamically ? "0"
+            : pinAt ? `pin ${Math.round(pinAt.x)} ${Math.round(pinAt.y)}` : "1"
+        const script = 'out=$1; keep=$2; thumb=$3; n=$4; shift 4; del=""; ' +
+            'while [ "$n" -gt 0 ]; do del="$del $1"; shift; n=$((n - 1)); done; ' +
+            'mkdir -p "$(dirname "$out")"; ' +
+            'if ! magick "$@" -depth 8 -define png:compression-level=1 "$out"; then ' +
+            '  notify-send -a Screenshot -u critical "Screenshot failed" "ImageMagick could not write $out"; rm -f $del; exit 1; fi; ' +
+            'rm -f $del; ' +
+            'clip="${XDG_RUNTIME_DIR:-/tmp}/qs-screenshot-clipboard"; rm -f "$clip.data" "$clip.type"; ' +
+            't=$(wl-paste --list-types 2>/dev/null | head -n1); ' +
+            'if [ -n "$t" ] && wl-paste --no-newline --type "$t" > "$clip.data" 2>/dev/null; then printf "%s" "$t" > "$clip.type"; fi; ' +
+            'wl-copy --type image/png < "$out"; ' +
+            'paplay /usr/share/sounds/freedesktop/stereo/camera-shutter.oga & ' +
+            'ipc="$HOME/.config/quickshell/scripts/qs-ipc.sh"; ' +
+            'case "$thumb" in pin*) set -- $thumb; "$ipc" call screenshot pin "$out" "$keep" "$2" "$3" ;; ' +
+            '1) "$ipc" call screenshot shown "$out" "$keep" ;; ' +
+            '*) if [ "$keep" = 1 ]; then ' +
+            '  ( if [ "$(notify-send "Screenshot saved" "$(basename "$out") · copied" -a Screenshot -h "string:image-path:$out" --action=default=Open --wait)" = default ]; then xdg-open "$out"; fi ) & ' +
+            'else notify-send -a Screenshot "Screenshot copied"; rm -f "$out"; fi ;; esac; wait'
+        Quickshell.execDetached(["sh", "-c", script, "sh", out, keep ? "1" : "0", thumb, String(doomed.length)]
+                                .concat(doomed, magickArgs))
         root.tempPath = ""
+        root.windowFiles = []
+        root.annotating = false
         root.requestFlash()
         quitTimer.start()
+    }
+
+    // Scrolling capture: the overlays let the pointer through while the
+    // user scrolls the app under the region; grim grabs the region every
+    // tick and src/scroll.py stitches the frames.
+    property bool scrolling: false
+    property var scrollRect: null
+    property int scrollFrames: 0
+    property int scrollHeight: 0
+    property int scrollWidth: 0
+    property string scrollPreview: ""
+    property string scrollProblem: ""
+    property bool scrollEditAfter: false
+    property int _scrollIndex: 0
+    property bool _scrollClosing: false
+    readonly property string scrollDir: `/tmp/quickshell-screenshot-${root.captureStamp}-scroll`
+
+    function startScrollCapture(x, y, width, height): void {
+        if (width < 40 || height < 40)
+            return
+        root.scrollRect = { x: Math.round(x), y: Math.round(y), width: Math.round(width), height: Math.round(height) }
+        root.scrollFrames = 0
+        root.scrollHeight = 0
+        root.scrollPreview = ""
+        root.scrollProblem = ""
+        root._scrollIndex = 0
+        root._scrollClosing = false
+        root.scrolling = true
+        scrollProcess.command = ["sh", "-c", 'mkdir -p "$1" && exec python3 -I "$2" --preview "$1/preview.png" --preview-height 600',
+                                 "sh", root.scrollDir, Qt.resolvedUrl("src/scroll.py").toString().replace("file://", "")]
+        scrollProcess.running = true
+    }
+
+    function finishScrollCapture(edit): void {
+        if (!root.scrolling || root._scrollClosing)
+            return
+        if (root.scrollFrames === 0) {
+            root.exitTool()
+            return
+        }
+        root._scrollClosing = true
+        root.scrollEditAfter = edit
+        scrollTimer.stop()
+        scrollProcess.write(`done ${root.scrollDir}/result.png\n`)
+    }
+
+    Timer {
+        id: scrollTimer
+        interval: 150
+        repeat: true
+        running: root.scrolling && scrollProcess.running && !root._scrollClosing
+        triggeredOnStart: true
+        onTriggered: {
+            if (scrollGrab.running || scrollProcess.awaiting)
+                return
+            const r = root.scrollRect
+            const path = `${root.scrollDir}/frame-${root._scrollIndex++}.ppm`
+            scrollGrab.path = path
+            scrollGrab.command = ["grim", "-t", "ppm", "-g", `${r.x},${r.y} ${r.width}x${r.height}`, path]
+            scrollGrab.running = true
+        }
+    }
+
+    Process {
+        id: scrollGrab
+        property string path: ""
+        onExited: code => {
+            if (code !== 0 || !root.scrolling || root._scrollClosing)
+                return
+            scrollProcess.awaiting = path
+            scrollProcess.write(`frame ${path}\n`)
+        }
+    }
+
+    Process {
+        id: scrollProcess
+        property string awaiting: ""
+        stdinEnabled: true
+        stdout: SplitParser {
+            onRead: data => {
+                let reply
+                try { reply = JSON.parse(data) } catch (e) { return }
+                if (reply.done !== undefined) {
+                    root.scrollDone(reply.done)
+                    return
+                }
+                if (scrollProcess.awaiting) {
+                    Quickshell.execDetached(["rm", "-f", scrollProcess.awaiting])
+                    scrollProcess.awaiting = ""
+                }
+                if (reply.ok) {
+                    root.scrollFrames = reply.frames
+                    root.scrollHeight = reply.height
+                    root.scrollWidth = reply.width
+                    root.scrollProblem = ""
+                    if (reply.preview) {
+                        // Same path every time: bust the image cache.
+                        root.scrollPreview = ""
+                        root.scrollPreview = reply.preview
+                    }
+                } else if (reply.reason) {
+                    root.scrollProblem = reply.reason === "lost" ? "Lost track: scroll back a little, then more slowly"
+                        : reply.reason === "full" ? "That's as long as it gets: press Done"
+                        : "Capture problem: " + reply.reason
+                }
+            }
+        }
+        stderr: StdioCollector {
+            onStreamFinished: if (this.text.trim()) console.warn("scroll.py:", this.text)
+        }
+    }
+
+    function scrollDone(path): void {
+        root.scrolling = false
+        if (!path) {
+            root.exitTool()
+            return
+        }
+        // The stitch moves out of the scroll folder, which goes now.
+        scrollMove.target = `/tmp/quickshell-screenshot-${root.captureStamp}-scroll.png`
+        scrollMove.command = ["sh", "-c", 'mv "$1" "$2" && rm -rf "$3"', "sh", path, scrollMove.target, root.scrollDir]
+        scrollMove.running = true
+    }
+
+    Process {
+        id: scrollMove
+        property string target: ""
+        onExited: code => {
+            if (code !== 0) {
+                root.exitTool()
+                return
+            }
+            if (root.scrollEditAfter) {
+                root.startImageEditor(target, root.scrollWidth, root.scrollHeight)
+            } else {
+                root.windowFiles = root.windowFiles.concat([target])
+                root.exportImage([target], false, null)
+            }
+        }
     }
 
     function toggleWindowSelection(win) {
@@ -675,6 +1206,10 @@ Scope {
         if (ocrProcess.running) ocrProcess.running = false
         if (tempPath) Quickshell.execDetached(["rm", "-f", tempPath])
         if (cropPath) Quickshell.execDetached(["rm", "-f", cropPath])
+        if (root.windowFiles.length) Quickshell.execDetached(["rm", "-f"].concat(root.windowFiles))
+        if (root.editorImage && root.annotating) Quickshell.execDetached(["rm", "-f", root.editorImage])
+        if (scrollProcess.running) scrollProcess.running = false
+        if (root.captureStamp) Quickshell.execDetached(["rm", "-rf", root.scrollDir])
 
         if (root._stitchTmpFiles && root._stitchTmpFiles.length > 0) {
             for (var i = 0; i < root._stitchTmpFiles.length; i++) {
@@ -711,7 +1246,17 @@ Scope {
 
     onReadyChanged: {
         if (ready) {
-            if (pendingAction) {
+            if (root.editImagePath && !root.annotating) {
+                // The editor owns a copy: the thumbnail's file may go away.
+                const copy = `/tmp/quickshell-screenshot-${root.captureStamp}-edit.png`
+                editCopy.command = ["cp", root.editImagePath, copy]
+                editCopy.target = copy
+                editCopy.running = true
+            } else if (pendingAction && pendingAction.windows) {
+                const action = pendingAction
+                root.pendingAction = null
+                root.captureWindows(action.windows, action.openEditor)
+            } else if (pendingAction) {
                 root.processScreenshot(
                     pendingAction.x,
                     pendingAction.y,
@@ -720,9 +1265,10 @@ Scope {
                     pendingAction.openEditor
                 )
                 root.pendingAction = null
-            } else if (!root.instantCapture && tempPath) {
+            } else if (!root.instantCapture && tempPath && !root.editImagePath) {
                 startQRScan()
                 ocrDebounce.restart()
+                root.requestLiveWords()
             }
         }
     }
@@ -771,82 +1317,23 @@ Scope {
             }
             return
         }
-        if (selectedWindows.length > 0 || selectedScreens.length > 0) {
-            var items = []
-
-            if (selectedWindows.length > 0) {
-                for (var i = 0; i < selectedWindows.length; i++) {
-                    var w = selectedWindows[i]
-                    items.push({
-                        x: w.x, y: w.y, width: w.width, height: w.height
-                    })
-                }
-            } else if (selectedScreens.length > 0) {
-                for (var i = 0; i < selectedScreens.length; i++) {
-                    var name = selectedScreens[i]
-                    for (var s = 0; s < Quickshell.screens.length; s++) {
-                        if (Quickshell.screens[s].name === name) {
-                            var scr = Quickshell.screens[s]
-                            items.push({
-                                x: scr.x, y: scr.y, width: scr.width, height: scr.height
-                            })
-                            break
-                        }
-                    }
-                }
+        if (mode !== "analyze" && selectedWindows.length > 0) {
+            const wins = selectedWindows
+            selectedWindows = []
+            root.captureWindows(wins, openEditor)
+            return
+        }
+        if (mode !== "analyze" && selectedScreens.length > 0) {
+            const items = []
+            for (const name of selectedScreens) {
+                const scr = Quickshell.screens.find(sc => sc.name === name)
+                if (scr)
+                    items.push({ x: scr.x, y: scr.y, width: scr.width, height: scr.height, source: "" })
             }
-
+            selectedScreens = []
             if (items.length > 0) {
-                var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
-                for (var i = 0; i < items.length; i++) {
-                    minX = Math.min(minX, items[i].x)
-                    minY = Math.min(minY, items[i].y)
-                    maxX = Math.max(maxX, items[i].x + items[i].width)
-                    maxY = Math.max(maxY, items[i].y + items[i].height)
-                }
-
-                x = minX
-                y = minY
-                width = maxX - minX
-                height = maxY - minY
-                if (mode !== "analyze") {
-                     const picturesDir = Quickshell.env("SCREENSHOT_DIR") || Quickshell.env("XDG_SCREENSHOTS_DIR") || Quickshell.env("XDG_PICTURES_DIR") || (Quickshell.env("HOME") + "/Pictures")
-                    const now = new Date()
-                    const timestamp = Qt.formatDateTime(now, "yyyy-MM-dd_hh-mm-ss")
-                    const outputPath = root.saveToDisk ? `${picturesDir}/screenshot-${timestamp}.png` : tempPath.replace(/\.ppm$/, "-crop.png")
-
-                    var cmd = `magick -size ${width}x${height} -depth 8 xc:none `
-
-                    for (var i = 0; i < items.length; i++) {
-                        var item = items[i]
-                        var cropX = Math.round(item.x - root.minScreenX)
-                        var cropY = Math.round(item.y - root.minScreenY)
-                        var destX = Math.round(item.x - minX)
-                        var destY = Math.round(item.y - minY)
-
-                        cmd += `\\( "${tempPath}" -crop ${item.width}x${item.height}+${cropX}+${cropY} +repage \\) -geometry +${destX}+${destY} -composite `
-                    }
-
-
-                    if (openEditor) {
-                        root.startAnnotating(minX, minY, width, height, items)
-                        return
-                    } else {
-                        cmd += `-define png:compression-level=1 "${outputPath}" && ` +
-                               `wl-copy < "${outputPath}" && ` +
-                               `( if [ "$(notify-send "Screenshot saved" "$(basename "${outputPath}") · copied" -a "Screenshot" -h "string:image-path:${outputPath}" --action=default=Open --wait)" = "default" ]; then xdg-open "${outputPath}"; fi ) & ` +
-                               `paplay /usr/share/sounds/freedesktop/stereo/camera-shutter.oga && ` +
-                               `rm "${tempPath}"`
-                    }
-
-                    Quickshell.execDetached(["sh", "-c", cmd])
-
-                    tempPath = ""
-                    root.requestFlash()
-                    quitTimer.start()
-                    return
-
-                }
+                root.finishItems(items, openEditor)
+                return
             }
         }
 
@@ -923,23 +1410,8 @@ Scope {
             quitTimer.start()
 
         } else {
-            const picturesDir = Quickshell.env("SCREENSHOT_DIR") || Quickshell.env("XDG_SCREENSHOTS_DIR") || Quickshell.env("XDG_PICTURES_DIR") || (Quickshell.env("HOME") + "/Pictures")
-            const now = new Date()
-            const timestamp = Qt.formatDateTime(now, "yyyy-MM-dd_hh-mm-ss")
-            const outputPath = root.saveToDisk ? `${picturesDir}/screenshot-${timestamp}.png` : tempPath.replace(/\.ppm$/, "-crop.png")
-
-            const cmd = `magick "${tempPath}" -define png:compression-level=1 -crop ${scaledWidth}x${scaledHeight}+${normalizedX}+${normalizedY} +repage "${outputPath}" && ` +
-                `wl-copy < "${outputPath}" && ` +
-                `( if [ "$(notify-send "Screenshot saved" "$(basename "${outputPath}") · copied" -a "Screenshot" -h "string:image-path:${outputPath}" --action=default=Open --wait)" = "default" ]; then xdg-open "${outputPath}"; fi ) & ` +
-                `paplay /usr/share/sounds/freedesktop/stereo/camera-shutter.oga && ` +
-                `rm "${tempPath}"`
-
-            Quickshell.execDetached(["sh", "-c", cmd])
-
-            tempPath = ""
-
-            root.requestFlash()
-            quitTimer.start()
+            root.ready = true
+            root.exportImage([root.tempPath, "-crop", `${scaledWidth}x${scaledHeight}+${normalizedX}+${normalizedY}`, "+repage"], false, null)
         }
     }
 
