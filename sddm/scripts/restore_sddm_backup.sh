@@ -44,7 +44,12 @@ if [ -d "$BACKUP_DIR/sddm.conf.d" ]; then
     cp -rpv "$BACKUP_DIR/sddm.conf.d"/* /etc/sddm.conf.d/ 2>/dev/null || true
 fi
 
-rm -f /etc/sddm.conf.d/zz-nocturne.conf
+rm -f /etc/sddm.conf.d/zz-nocturne.conf /etc/sddm.conf.d/zz-wayland.conf
+if [ -f /etc/systemd/system/sddm-nocturne-helper.service ]; then
+    systemctl disable --now sddm-nocturne-helper.service 2>/dev/null || true
+    rm -f /etc/systemd/system/sddm-nocturne-helper.service
+    systemctl daemon-reload
+fi
 
 if [ -f /etc/sddm.conf.d/99-autologin.conf.bak ]; then
     echo "Restoring 99-autologin.conf..."
@@ -61,7 +66,7 @@ if [ -f "$BACKUP_DIR/Xstop" ]; then
     cp -pv "$BACKUP_DIR/Xstop" /usr/share/sddm/scripts/Xstop
 fi
 
-pkill -f sddm-uefi-helper 2>/dev/null || true
+pkill -f "python3 /usr/share/sddm/scripts/sddm-uefi-helper.py" 2>/dev/null || true
 rm -f /run/sddm-helper-token
 
 echo ""

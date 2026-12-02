@@ -43,13 +43,18 @@ echo "Installing SDDM UEFI reboot helper & password validation helper..."
 mkdir -p /usr/share/sddm/scripts
 install -m 755 -v "$DOTFILES_DIR/sddm/scripts/sddm-uefi-helper.py" /usr/share/sddm/scripts/
 install -m 755 -v "$DOTFILES_DIR/sddm/scripts/check_empty_password.sh" /usr/share/sddm/scripts/
+# The Wayland greeter's helper unit keeps running the old copy until restarted.
+systemctl try-restart sddm-nocturne-helper.service 2>/dev/null || true
+
+# Alt+Restart in the shell's session menu (one-time BootNext to OpenCore).
+install -m 755 -v "$DOTFILES_DIR/system/reboot-to-macos" /usr/local/bin/reboot-to-macos
 
 if [ -f /usr/share/sddm/scripts/Xsetup ]; then
     if ! grep -q "sddm-uefi-helper" /usr/share/sddm/scripts/Xsetup; then
         cat << 'XSETUP' >> /usr/share/sddm/scripts/Xsetup
 
 busctl call org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager SetRebootToFirmwareSetup b false 2>/dev/null || true
-pkill -f sddm-uefi-helper 2>/dev/null || true
+pkill -f "python3 /usr/share/sddm/scripts/sddm-uefi-helper.py" 2>/dev/null || true
 python3 /usr/share/sddm/scripts/sddm-uefi-helper.py &
 XSETUP
     fi
@@ -59,7 +64,7 @@ if [ -f /usr/share/sddm/scripts/Xstop ]; then
     if ! grep -q "sddm-uefi-helper" /usr/share/sddm/scripts/Xstop; then
         cat << 'XSTOP' >> /usr/share/sddm/scripts/Xstop
 
-pkill -f sddm-uefi-helper 2>/dev/null || true
+pkill -f "python3 /usr/share/sddm/scripts/sddm-uefi-helper.py" 2>/dev/null || true
 XSTOP
     fi
 fi

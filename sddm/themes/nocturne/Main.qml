@@ -166,6 +166,14 @@ Rectangle {
     property bool faceFailed: false
     property bool pendingFaceAuth: false
     property bool loginCommitted: false
+    // Password typed while the biometric scan already owns SDDM's PAM
+    // transaction; sent as soon as that transaction fails.
+    property string queuedPassword: ""
+    // A face login that fails within this long never reached a camera (no
+    // biopass, no camera): stop offering face and fail quietly.
+    readonly property int faceUnavailableMs: 700
+    property bool faceUnavailable: false
+    property double faceSentAt: 0
     // Password was accepted for submission (optimistic ✓ in the pill)
     property bool confirmed: false
     property string helperToken: ""
@@ -234,7 +242,7 @@ Rectangle {
 
     function attemptFace(): void {
         // fadingOut: a login or power action is already on its way out
-        if (!root.isPrimary || root.authenticating || root.fadingOut)
+        if (!root.isPrimary || root.authenticating || root.fadingOut || root.faceUnavailable)
             return
         // Let the PAM module perform biometric verification exactly once.
         // A separate UI-side biopass-helper run races PAM for the camera and
@@ -245,8 +253,8 @@ Rectangle {
 
     // SDDM accepts only one PAM transaction at a time. A password submitted
     // during a face scan replaces it if the face login hasn't been sent yet.
-    // Otherwise the scan is cancelled via the helper so PAM fails fast and
-    // the user can simply press Enter again — nothing is queued.
+    // Otherwise it is queued and the scan cancelled via the helper so PAM
+    // fails fast; onLoginFailed then sends the queued password.
     function attempt(password: string): void {
         if (root.fadingOut)
             return
@@ -258,10 +266,11 @@ Rectangle {
                     return
                 }
                 faceTimeout.stop()
+                root.queuedPassword = password
                 root.faceScanning = false
                 root.faceFailed = false
                 root.helperPost("face-cancel")
-                root.message = qsTr("Face scan cancelled — press Enter to log in")
+                root.message = qsTr("Logging in…")
             }
             return
         }
@@ -339,6 +348,7 @@ Rectangle {
                 root.exitFrom = "island"
             faceTimeout.stop()
             root.pendingPassword = ""
+            root.queuedPassword = ""
             root.authenticating = false
             root.faceScanning = false
             root.faceVerified = true
@@ -350,6 +360,8 @@ Rectangle {
 
         function onLoginFailed(): void {
             const wasFaceAuth = root.pendingFaceAuth
+            const queued = root.queuedPassword
+            root.queuedPassword = ""
             root.pendingPassword = ""
             root.pendingFaceAuth = false
             root.loginCommitted = false
@@ -359,6 +371,16 @@ Rectangle {
             root.faceScanning = false
             root.confirmed = false
             root.fadingOut = false
+            if (wasFaceAuth && queued !== "") {
+                root.beginLogin(queued, account.userName, session.currentIndex)
+                return
+            }
+            if (wasFaceAuth && Date.now() - root.faceSentAt < root.faceUnavailableMs) {
+                root.faceUnavailable = true
+                root.faceFailed = false
+                root.message = ""
+                return
+            }
             root.failed = true
             root.faceFailed = wasFaceAuth
             root.message = wasFaceAuth
@@ -399,6 +421,8 @@ Rectangle {
             } else {
                 const password = root.pendingLoginIsFace ? "" : root.pendingPassword
                 root.pendingPassword = ""
+                if (root.pendingLoginIsFace)
+                    root.faceSentAt = Date.now()
                 sddm.login(root.pendingUser, password, root.pendingSessionIndex)
             }
         }
@@ -407,6 +431,7 @@ Rectangle {
     function triggerPowerFade(action: string): void {
         faceTimeout.stop()
         root.pendingPassword = ""
+        root.queuedPassword = ""
         root.faceScanning = false
         root.pendingFaceAuth = false
         root.loginCommitted = false

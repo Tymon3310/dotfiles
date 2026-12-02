@@ -29,7 +29,8 @@ on)
     # The greeter's KWin keeps its own monitor setup. Start it from the
     # user's (same layout and primary screen), with HDR forced off.
     user="${SUDO_USER:-}"
-    src="/home/$user/.config/kwinoutputconfig.json"
+    home="$(getent passwd "$user" | cut -d: -f6)"
+    src="$home/.config/kwinoutputconfig.json"
     if [ -n "$user" ] && [ -f "$src" ]; then
         install -d -o sddm -g sddm "$SDDM_HOME/.config"
         python3 - "$src" "$SDDM_HOME/.config/kwinoutputconfig.json" <<'PY'

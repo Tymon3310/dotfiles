@@ -1,12 +1,15 @@
 #%PAM-1.0
 
-# 1. Enforce preauth check: locked accounts cannot authenticate via face or password
-auth            required        pam_faillock.so preauth
+# 1. Checks both paths share: a locked-out account, nologin or an invalid
+#    shell stops here, before a face match can play the unlock animation.
+auth            requisite       pam_faillock.so preauth
+auth            required        pam_shells.so
+auth            requisite       pam_nologin.so
 
 # 2. Check if password is empty (face attempt) or non-empty (password attempt).
 #    If empty (success): continue to biopass.
-#    If non-empty (default): skip the face block below (jump 5 lines to system-login).
-auth            [success=ignore default=5] pam_exec.so quiet expose_authtok /usr/share/sddm/scripts/check_empty_password.sh
+#    If non-empty (default): skip the face block below (jump 6 lines to the password block).
+auth            [success=ignore default=6] pam_exec.so quiet expose_authtok /usr/share/sddm/scripts/check_empty_password.sh
 
 # 3. Biopass biometric face auth (only executed when password is empty).
 #    On success, skip the deny rule and go to the unlock handoff (step 5).
@@ -19,12 +22,20 @@ auth            [default=die]   pam_deny.so
 # 5. Face recognized: SDDM tears the greeter down the moment PAM succeeds, so
 #    tell the theme first (it plays the tick + morph to black on this marker),
 #    give the animation time to finish, then end the stack with success.
+auth            required        pam_faillock.so authsucc
 auth            optional        pam_echo.so nocturne:face-verified
 auth            optional        pam_exec.so quiet /usr/bin/sleep 0.8
 auth            [default=done]  pam_permit.so
 
-# 5. Standard password login (only reached for non-empty typed passwords)
-auth            include         system-login
+# 6. Password login (only reached for non-empty typed passwords). Spelled out
+#    instead of including system-login: a pam_fprintd or biopass line in
+#    system-auth would wait for a finger before checking the typed password.
+-auth           [success=2 default=ignore]      pam_systemd_home.so
+auth            [success=1 default=bad]         pam_unix.so     try_first_pass nullok
+auth            [default=die]   pam_faillock.so authfail
+auth            optional        pam_permit.so
+auth            required        pam_env.so
+auth            required        pam_faillock.so authsucc
 
 # Note: pam_kwallet5 does not receive a password during biometric face logins;
 # manual wallet unlock on first access is expected.
