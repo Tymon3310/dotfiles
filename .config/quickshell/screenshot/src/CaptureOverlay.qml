@@ -15,10 +15,45 @@ FreezeScreen {
 
     visible: true
     targetScreen: modelData
+    frozenSource: controller.nativeCapture ? "" : controller.screenCapturePath(modelData.name)
+    nativeCapturePath: controller.nativeCapture ? controller.screenCapturePath(modelData.name) : ""
+    onNativeCaptured: ok => controller.screenCaptured(modelData.name, ok)
 
     property real screenX: modelData.x
     property real screenY: modelData.y
     property var hyprlandMonitor: Hyprland.focusedMonitor
+
+    // Annotating: 1-8 pick a tool, Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y undo and
+    // redo, [ and ] change the width, Enter copies, Ctrl+S saves and copies.
+    function handleAnnotateKey(event): void {
+        const ctrl = freezeWindow.controller
+        const mods = event.modifiers
+        const toolIndex = event.key - Qt.Key_1
+        if (toolIndex >= 0 && toolIndex < ctrl.annotateTools.length && !(mods & Qt.ControlModifier)) {
+            ctrl.annotateTool = ctrl.annotateTools[toolIndex].id
+        } else if (event.key === Qt.Key_Z && (mods & Qt.ControlModifier)) {
+            if (mods & Qt.ShiftModifier)
+                ctrl.redoAnnotation()
+            else
+                ctrl.undoAnnotation()
+        } else if (event.key === Qt.Key_Y && (mods & Qt.ControlModifier)) {
+            ctrl.redoAnnotation()
+        } else if (event.key === Qt.Key_S && (mods & Qt.ControlModifier)) {
+            ctrl.finishAnnotation(true)
+        } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter
+                   || (event.key === Qt.Key_C && (mods & Qt.ControlModifier))) {
+            ctrl.finishAnnotation(false)
+        } else if (event.key === Qt.Key_BracketLeft) {
+            ctrl.annotateWidth = Math.max(1, ctrl.annotateWidth - 1)
+        } else if (event.key === Qt.Key_BracketRight) {
+            ctrl.annotateWidth = Math.min(40, ctrl.annotateWidth + 1)
+        } else if (event.key === Qt.Key_Escape) {
+            ctrl.exitTool()
+        } else {
+            return
+        }
+        event.accepted = true
+    }
 
     FocusScope {
         id: keyScope
@@ -44,6 +79,11 @@ FreezeScreen {
                     keyScope.forceActiveFocus()
                     event.accepted = true
                 }
+                return
+            }
+
+            if (freezeWindow.controller.annotating) {
+                freezeWindow.handleAnnotateKey(event)
                 return
             }
 
@@ -102,8 +142,20 @@ FreezeScreen {
                 freezeWindow.controller.saveToDisk = !freezeWindow.controller.saveToDisk
                 event.accepted = true
                 break
+            case Qt.Key_C:
+                if ((event.modifiers & Qt.ControlModifier) && freezeWindow.controller.ocrActive) {
+                    freezeWindow.controller.copyOcrText()
+                    event.accepted = true
+                }
+                break
             case Qt.Key_Return:
             case Qt.Key_Enter:
+                if (freezeWindow.controller.ocrActive) {
+                    freezeWindow.controller.copyOcrText()
+                    event.accepted = true
+                    break
+                }
+                // fall through
             case Qt.Key_Space:
                 if (freezeWindow.controller.mode === "screen" || freezeWindow.controller.mode === "record") {
                     if (freezeWindow.controller.mode === "record") {
@@ -127,6 +179,12 @@ FreezeScreen {
 
 
         RegionSelection {
+            controller: freezeWindow.controller
+            screenX: freezeWindow.screenX
+            screenY: freezeWindow.screenY
+        }
+
+        AnnotationLayer {
             controller: freezeWindow.controller
             screenX: freezeWindow.screenX
             screenY: freezeWindow.screenY
@@ -186,12 +244,12 @@ FreezeScreen {
                 anchors.fill: parent
                 z: 0
 
-                property vector4d selectionRect: Qt.vector4d(
-                    screenSelector.isHovered ? 0 : 0,
-                    screenSelector.isHovered ? 0 : 0,
-                    screenSelector.isHovered ? parent.width : 0,
-                    screenSelector.isHovered ? parent.height : 0
-                )
+                // Inset, so the outline sits fully on screen instead of on
+                // its edge (only the rounded corners showed).
+                readonly property real inset: 6
+                property vector4d selectionRect: screenSelector.isHovered
+                    ? Qt.vector4d(inset, inset, parent.width - 2 * inset, parent.height - 2 * inset)
+                    : Qt.vector4d(0, 0, 0, 0)
                 property real dimOpacity: (screenSelector.recordMode && !screenSelector.isHovered) ? 0 : Theme.captureWash.a
                 property vector2d screenSize: Qt.vector2d(parent.width, parent.height)
                 property real borderRadius: Theme.radiusLarge
@@ -290,7 +348,10 @@ FreezeScreen {
 
             Rectangle {
                 visible: freezeWindow.controller.selectedScreens.indexOf(freezeWindow.modelData.name) !== -1
+                // Same inset and rounding as the hover outline.
                 anchors.fill: parent
+                anchors.margins: 6
+                radius: Theme.radiusLarge
                 color: Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.18)
                 border.color: Theme.accent
                 border.width: 3

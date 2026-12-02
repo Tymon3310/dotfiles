@@ -8,7 +8,13 @@ PanelWindow {
 
     property var targetScreen: Quickshell.screens[0]
     property alias contentItem: root.contentItem
-    property bool frozen: false
+    property bool frozen: frozenSource !== ""
+    // A capture of this screen to show instead of a live screencopy.
+    property string frozenSource: ""
+    // Native capture: the one-shot screencopy frame shown here is also
+    // written to this file (PPM), so no grim run is needed.
+    property string nativeCapturePath: ""
+    signal nativeCaptured(bool ok)
 
     HyprlandFocusGrab {
         id: focusGrab
@@ -16,13 +22,12 @@ PanelWindow {
         windows: [root]
     }
 
+    // Live screencopy only without a capture: freeze after its first frames.
     Timer {
         interval: 20
-        running: true
+        running: root.frozenSource === "" && root.nativeCapturePath === ""
         repeat: false
-        onTriggered: {
-            root.frozen = true
-        }
+        onTriggered: root.frozen = true
     }
 
     screen: targetScreen
@@ -52,15 +57,39 @@ PanelWindow {
             target: contentContainer
             from: 0
             to: 1
-            duration: 150
+            duration: 90
             running: true
         }
 
-        ScreencopyView {
-            captureSource: root.targetScreen
-            enabled: !root.frozen
+        Image {
+            visible: root.frozenSource !== ""
             anchors.fill: parent
             z: -1
+            source: root.frozenSource ? "file://" + root.frozenSource : ""
+            asynchronous: true
+            cache: false
+            smooth: false
+        }
+
+        ScreencopyView {
+            id: copyView
+            visible: root.frozenSource === ""
+            captureSource: root.frozenSource === "" ? root.targetScreen : null
+            live: root.nativeCapturePath === "" && !root.frozen
+            anchors.fill: parent
+            z: -1
+
+            onHasContentChanged: {
+                if (!hasContent || root.nativeCapturePath === "" || root.frozen)
+                    return
+                root.frozen = true
+                const ok = copyView.grabToImage(result => {
+                    const saved = result.saveToFile(root.nativeCapturePath)
+                    root.nativeCaptured(saved)
+                }, copyView.sourceSize)
+                if (!ok)
+                    root.nativeCaptured(false)
+            }
         }
     }
 
@@ -75,7 +104,7 @@ PanelWindow {
     }
 
     function triggerFlash() {
-        flash.opacity = 0.8
+        flash.opacity = 0.35
         flashTimer.restart()
     }
 

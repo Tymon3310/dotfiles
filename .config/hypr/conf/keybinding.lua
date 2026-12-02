@@ -50,9 +50,11 @@ hl.bind("SUPER + ALT + Tab", hl.dsp.window.cycle_next())
 hl.bind("SUPER + ALT + SHIFT + Tab", hl.dsp.window.cycle_next({ next = false }))
 hl.bind("SUPER + CTRL + Tab", hl.dsp.window.alter_zorder({ mode = "top" }))
 
-hl.bind("SUPER + PRINT", hl.dsp.exec_cmd(pref.SCREENSHOT))
-hl.bind("SUPER + SHIFT + S", hl.dsp.exec_cmd(pref.SCREENSHOT))
-hl.bind("SUPER + SHIFT + R", hl.dsp.exec_cmd(pref.RECORD))
+-- Global shortcuts reach the running shell directly; the IPC script
+-- (pref.SCREENSHOT / pref.RECORD) spawns two processes per press.
+hl.bind("SUPER + PRINT", hl.dsp.global("quickshell:screenshot"))
+hl.bind("SUPER + SHIFT + S", hl.dsp.global("quickshell:screenshot"))
+hl.bind("SUPER + SHIFT + R", hl.dsp.global("quickshell:record"))
 hl.bind("SUPER + V", hl.dsp.exec_cmd(pref.CLIP))
 hl.bind("SUPER + L", hl.dsp.exec_cmd(pref.LOCK))
 

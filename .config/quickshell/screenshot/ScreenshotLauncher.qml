@@ -1,6 +1,7 @@
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import Quickshell.Hyprland
 
 import "../services"
 
@@ -40,6 +41,27 @@ Scope {
     Connections {
         target: loader.item
         function onFinished(): void { loader.active = false }
+    }
+
+    // Hyprland binds these with hl.dsp.global("quickshell:screenshot"):
+    // no process spawned per press, unlike the IPC route (~110 ms).
+    GlobalShortcut {
+        appid: "quickshell"
+        name: "screenshot"
+        description: "Open the screenshot tool"
+        onPressed: root.request("", "region", "0", "", "")
+    }
+
+    GlobalShortcut {
+        appid: "quickshell"
+        name: "record"
+        description: "Start or stop a screen recording"
+        onPressed: {
+            if (ScreenRecorderService.recording)
+                ScreenRecorderService.stop()
+            else
+                root.request("", "record", "0", "", "")
+        }
     }
 
     IpcHandler {

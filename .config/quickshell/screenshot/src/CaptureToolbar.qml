@@ -29,15 +29,14 @@ Rectangle {
     // the notch sits on the edge, and overshooting would lift it off.
     Behavior on notchOffset {
         NumberAnimation {
-            duration: Theme.durationMorph
+            duration: 220
             easing.type: Easing.OutQuint
         }
     }
     Behavior on width {
         NumberAnimation {
-            duration: Theme.durationMedium
-            easing.type: Easing.OutBack
-            easing.overshoot: 0.8
+            duration: 160
+            easing.type: Easing.OutCubic
         }
     }
 
@@ -64,7 +63,7 @@ Rectangle {
                 radius: Theme.radiusMedium - 2
                 color: Theme.accent
 
-                Behavior on x { NumberAnimation { duration: 340; easing.type: Easing.OutBack; easing.overshoot: 0.9 } }
+                Behavior on x { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
                 Behavior on color { ColorAnimation { duration: Theme.durationMedium } }
             }
 
@@ -93,7 +92,7 @@ Rectangle {
                     Behavior on border.color { ColorAnimation { duration: Theme.durationFast } }
 
                     scale: btnMouse.pressed ? 0.92 : 1
-                    Behavior on scale { NumberAnimation { duration: 260; easing.type: Easing.OutBack; easing.overshoot: 2 } }
+                    Behavior on scale { NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
 
                     function enter(): void {
                         modeBtn.opacity = 0
@@ -109,10 +108,10 @@ Rectangle {
                     }
                     SequentialAnimation {
                         id: enterAnim
-                        PauseAnimation { duration: 90 + modeBtn.index * 35 }
+                        PauseAnimation { duration: 30 + modeBtn.index * 20 }
                         ParallelAnimation {
-                            NumberAnimation { target: modeBtn; property: "opacity"; to: 1; duration: 220; easing.type: Easing.OutCubic }
-                            NumberAnimation { target: modeBtn; property: "scale"; from: 0.7; to: 1; duration: 360; easing.type: Easing.OutBack; easing.overshoot: 1.2 }
+                            NumberAnimation { target: modeBtn; property: "opacity"; to: 1; duration: 140; easing.type: Easing.OutCubic }
+                            NumberAnimation { target: modeBtn; property: "scale"; from: 0.85; to: 1; duration: 200; easing.type: Easing.OutCubic }
                         }
                     }
 
@@ -228,7 +227,7 @@ Rectangle {
                             x: bottomNotch.controller.saveToDisk ? parent.width - width - 3 : 3
                             color: bottomNotch.controller.saveToDisk ? Theme.accentText : Theme.textMuted
 
-                            Behavior on x { NumberAnimation { duration: 260; easing.type: Easing.OutBack; easing.overshoot: 1.4 } }
+                            Behavior on x { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
                             Behavior on color { ColorAnimation { duration: Theme.durationFast } }
                         }
 
@@ -334,7 +333,7 @@ Rectangle {
                             x: bottomNotch.controller.recordSystemAudio ? parent.width - width - 3 : 3
                             color: bottomNotch.controller.recordSystemAudio ? Theme.accentText : Theme.textMuted
 
-                            Behavior on x { NumberAnimation { duration: 260; easing.type: Easing.OutBack; easing.overshoot: 1.4 } }
+                            Behavior on x { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
                             Behavior on color { ColorAnimation { duration: Theme.durationFast } }
                         }
 
@@ -378,7 +377,7 @@ Rectangle {
                             x: bottomNotch.controller.recordMic ? parent.width - width - 3 : 3
                             color: bottomNotch.controller.recordMic ? Theme.accentText : Theme.textMuted
 
-                            Behavior on x { NumberAnimation { duration: 260; easing.type: Easing.OutBack; easing.overshoot: 1.4 } }
+                            Behavior on x { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
                             Behavior on color { ColorAnimation { duration: Theme.durationFast } }
                         }
 
@@ -553,7 +552,7 @@ Rectangle {
                             ? (bottomNotch.controller.detectedQRCodes.length > 0
                                 ? bottomNotch.controller.detectedQRCodes.length + " QR found · select area"
                                 : "Select area to search")
-                            : "Select text to extract"
+                            : "Select text · ⏎ copies it"
                         color: Theme.textMuted
                         font.family: Theme.fontFamily
                         font.pixelSize: Theme.fontSizeSmall

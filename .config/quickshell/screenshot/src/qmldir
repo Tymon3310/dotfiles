@@ -5,3 +5,4 @@ singleton Theme 1.0 Theme.qml
 CaptureOverlay 1.0 CaptureOverlay.qml
 CaptureToolbar 1.0 CaptureToolbar.qml
 RegionSelection 1.0 RegionSelection.qml
+AnnotationLayer 1.0 AnnotationLayer.qml

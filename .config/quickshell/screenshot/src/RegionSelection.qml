@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Shapes
 import Quickshell
 
 Item {
@@ -25,12 +26,6 @@ Item {
     property real mouseX: 0
     property real mouseY: 0
 
-    onClampedXChanged: canvas.requestPaint()
-    onClampedYChanged: canvas.requestPaint()
-    onClampedWidthChanged: canvas.requestPaint()
-    onClampedHeightChanged: canvas.requestPaint()
-    onMouseXChanged: canvas.requestPaint()
-    onMouseYChanged: canvas.requestPaint()
 
     ShaderEffect {
         anchors.fill: parent
@@ -51,40 +46,38 @@ Item {
         fragmentShader: Qt.resolvedUrl("../shaders/dimming.frag.qsb")
     }
 
-    Canvas {
-        id: canvas
-        anchors.fill: parent
+    // Dashed guides: a crosshair at the pointer while hovering, else lines
+    // through the selection's edges. Moved, never redrawn: the full-screen
+    // Canvas they replace repainted 2560x1440 in software on every pointer
+    // move, on every screen.
+    readonly property bool guidesOn: !controller.annotating
+    readonly property bool hoverGuides: guidesOn && !controller.isSelecting && regionMouseArea.containsMouse
+    readonly property bool edgeGuides: guidesOn && !hoverGuides && clampedWidth > 0 && clampedHeight > 0
+
+    component DashLine: Shape {
+        property bool vertical: true
         z: 2
-
-        onPaint: {
-            var ctx = getContext("2d");
-            ctx.clearRect(0, 0, width, height);
-
-            ctx.beginPath();
-            ctx.strokeStyle = "rgba(255, 255, 255, 0.35)";
-            ctx.lineWidth = 1;
-            ctx.setLineDash([4, 4]);
-
-            if (!crossScreenSelector.controller.isSelecting && regionMouseArea.containsMouse) {
-                ctx.moveTo(crossScreenSelector.mouseX, 0);
-                ctx.lineTo(crossScreenSelector.mouseX, height);
-                ctx.moveTo(0, crossScreenSelector.mouseY);
-                ctx.lineTo(width, crossScreenSelector.mouseY);
-            } else {
-                const x = crossScreenSelector.clampedX
-                const y = crossScreenSelector.clampedY
-                const w = crossScreenSelector.clampedWidth
-                const h = crossScreenSelector.clampedHeight
-                if (w > 0 && h > 0) {
-                    ctx.moveTo(x, 0); ctx.lineTo(x, height);
-                    ctx.moveTo(x + w, 0); ctx.lineTo(x + w, height);
-                    ctx.moveTo(0, y); ctx.lineTo(width, y);
-                    ctx.moveTo(0, y + h); ctx.lineTo(width, y + h);
-                }
-            }
-            ctx.stroke();
+        width: vertical ? 1 : crossScreenSelector.width
+        height: vertical ? crossScreenSelector.height : 1
+        preferredRendererType: Shape.CurveRenderer
+        ShapePath {
+            strokeColor: Qt.rgba(1, 1, 1, 0.35)
+            strokeWidth: 1
+            strokeStyle: ShapePath.DashLine
+            dashPattern: [4, 4]
+            fillColor: "transparent"
+            startX: 0.5
+            startY: 0.5
+            PathLine { x: vertical ? 0.5 : crossScreenSelector.width; y: vertical ? crossScreenSelector.height : 0.5 }
         }
     }
+
+    DashLine { visible: crossScreenSelector.hoverGuides; x: crossScreenSelector.mouseX }
+    DashLine { visible: crossScreenSelector.hoverGuides; vertical: false; y: crossScreenSelector.mouseY }
+    DashLine { visible: crossScreenSelector.edgeGuides; x: crossScreenSelector.clampedX }
+    DashLine { visible: crossScreenSelector.edgeGuides; x: crossScreenSelector.clampedX + crossScreenSelector.clampedWidth }
+    DashLine { visible: crossScreenSelector.edgeGuides; vertical: false; y: crossScreenSelector.clampedY }
+    DashLine { visible: crossScreenSelector.edgeGuides; vertical: false; y: crossScreenSelector.clampedY + crossScreenSelector.clampedHeight }
 
     Rectangle {
         visible: crossScreenSelector.controller.isSelecting && crossScreenSelector.clampedWidth > 20 && crossScreenSelector.clampedHeight > 20
@@ -109,6 +102,100 @@ Item {
             font.pixelSize: Theme.fontSizeSmall
             font.weight: Font.DemiBold
             color: Theme.text
+        }
+    }
+
+    // Text mode: what the selection reads, beside it (left, else right, else
+    // inside), with a button to copy it.
+    Rectangle {
+        id: ocrBox
+
+        readonly property var ctrl: crossScreenSelector.controller
+        readonly property real gap: 12
+        readonly property real centerX: ctrl.selectionX + ctrl.selectionWidth / 2 - crossScreenSelector.screenX
+        readonly property real centerY: ctrl.selectionY + ctrl.selectionHeight / 2 - crossScreenSelector.screenY
+        readonly property bool onThisScreen: centerX >= 0 && centerX < crossScreenSelector.width
+            && centerY >= 0 && centerY < crossScreenSelector.height
+        readonly property bool fitsLeft: crossScreenSelector.clampedX - gap - width >= 10
+        readonly property bool fitsRight: crossScreenSelector.clampedX + crossScreenSelector.clampedWidth + gap + width
+            <= crossScreenSelector.width - 10
+        readonly property string shown: ctrl.ocrText.length > 600 ? ctrl.ocrText.substring(0, 600) + "…" : ctrl.ocrText
+
+        visible: ctrl.ocrActive && ctrl.ocrHasSelection && onThisScreen
+        z: 6
+        width: Math.max(200, Math.min(320, ocrLabel.implicitWidth + 24))
+        height: ocrColumn.implicitHeight + 20
+        x: fitsLeft ? crossScreenSelector.clampedX - gap - width
+            : fitsRight ? crossScreenSelector.clampedX + crossScreenSelector.clampedWidth + gap
+            : Math.max(10, Math.min(crossScreenSelector.clampedX + crossScreenSelector.clampedWidth - width - 10,
+                                    crossScreenSelector.width - width - 10))
+        y: Math.max(10, Math.min(crossScreenSelector.clampedY, crossScreenSelector.height - height - 10))
+        radius: Theme.radiusMedium
+        color: Theme.island
+        border.color: Theme.islandBorder
+        border.width: 1
+
+        // Clicks on the box must not start a new selection underneath.
+        MouseArea {
+            anchors.fill: parent
+            acceptedButtons: Qt.AllButtons
+        }
+
+        Column {
+            id: ocrColumn
+            x: 12
+            y: 10
+            width: parent.width - 24
+            spacing: 10
+
+            Text {
+                id: ocrLabel
+                width: parent.width
+                text: ocrBox.ctrl.ocrError ? "Couldn't read the text: " + ocrBox.ctrl.ocrError
+                    : ocrBox.shown ? ocrBox.shown
+                    : ocrBox.ctrl.ocrBusy ? "Reading…"
+                    : "No text found"
+                color: ocrBox.ctrl.ocrError ? Theme.red
+                    : ocrBox.shown ? Theme.text : Theme.textMuted
+                opacity: ocrBox.ctrl.ocrBusy && ocrBox.shown ? 0.55 : 1
+                wrapMode: Text.Wrap
+                maximumLineCount: 15
+                elide: Text.ElideRight
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.fontSizeSmall
+
+                Behavior on opacity { NumberAnimation { duration: Theme.durationFast } }
+            }
+
+            Rectangle {
+                id: ocrCopy
+                readonly property bool enabled_: ocrBox.ctrl.ocrText !== "" || ocrBox.ctrl.ocrBusy
+                width: parent.width
+                height: 30
+                radius: Theme.radiusSmall
+                color: !enabled_ ? Theme.islandSurface
+                    : ocrCopyArea.containsMouse ? Theme.accentHover : Theme.accent
+                opacity: enabled_ ? 1 : 0.5
+
+                Behavior on color { ColorAnimation { duration: Theme.durationFast } }
+
+                Text {
+                    anchors.centerIn: parent
+                    text: ocrBox.ctrl.ocrCopyPending ? "Copying…" : "Copy text  ⏎"
+                    color: Theme.accentText
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.fontSizeSmall
+                    font.weight: Font.DemiBold
+                }
+
+                MouseArea {
+                    id: ocrCopyArea
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: ocrCopy.enabled_ ? Qt.PointingHandCursor : Qt.ArrowCursor
+                    onClicked: ocrBox.ctrl.copyOcrText()
+                }
+            }
         }
     }
 
@@ -170,6 +257,10 @@ Item {
                 }
                 return
             }
+            // Text mode keeps the selection: its text is read live and copied
+            // from the box beside it (or with Enter).
+            if (ctrl.ocrActive)
+                return
             const openEditor = (mouse.modifiers & Qt.ShiftModifier) || ctrl.shiftHeld
             ctrl.processScreenshot(
                 ctrl.selectionX,

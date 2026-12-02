@@ -40,20 +40,32 @@ Item {
 
 
 
+    // The screen is frozen, so windows can't move while picking: one query
+    // per open is enough (it polled every 200 ms on each screen before).
+    property bool _queried: false
     function refreshWindows() {
-        if (root.visible) {
+        if (root.visible && !root._queried && !_wsQuery.running) {
+            root._queried = true
             _wsQuery.running = true
         }
     }
 
+    // Every monitor's shown workspace (and special workspace), not just the
+    // focused one: each screen offers its own windows.
+    property var _visibleWsIds: []
     Process {
         id: _wsQuery
         running: false
-        command: ["hyprctl", "activeworkspace", "-j"]
+        command: ["hyprctl", "monitors", "-j"]
         stdout: StdioCollector {
             onStreamFinished: {
                 try {
-                    root._activeWsId = JSON.parse(this.text).id
+                    const ids = []
+                    for (const m of JSON.parse(this.text)) {
+                        if (m.activeWorkspace) ids.push(m.activeWorkspace.id)
+                        if (m.specialWorkspace && m.specialWorkspace.id) ids.push(m.specialWorkspace.id)
+                    }
+                    root._visibleWsIds = ids
                     _clientsQuery.running = true
                 } catch (e) {
                     console.warn("WindowSelector: failed to parse active workspace:", e)
@@ -73,7 +85,7 @@ Item {
                     var windows = []
                     for (var i = 0; i < clients.length; i++) {
                         var c = clients[i]
-                        if (c.workspace && c.workspace.id === root._activeWsId) {
+                        if (c.workspace && root._visibleWsIds.indexOf(c.workspace.id) !== -1 && c.mapped !== false && !c.hidden) {
                             windows.push({ lastIpcObject: c })
                         }
                     }
@@ -83,14 +95,6 @@ Item {
                 }
             }
         }
-    }
-
-    Timer {
-        id: _refreshTimer
-        interval: 200
-        running: root.visible
-        repeat: true
-        onTriggered: root.refreshWindows()
     }
 
     onVisibleChanged: if (visible) refreshWindows()
