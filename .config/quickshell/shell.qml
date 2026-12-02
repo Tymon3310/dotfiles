@@ -6,6 +6,7 @@ import "components"
 import "screenshot"
 import "services"
 import "lock"
+import "sharepicker"
 
 ShellRoot {
     // The notification daemon is services/NotificationService,
@@ -38,4 +39,6 @@ ShellRoot {
     }
 
     ScreenshotLauncher {}
+
+    SharePicker {}
 }
