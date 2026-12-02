@@ -242,3 +242,21 @@ hl.window_rule {
   },
   no_focus = true,
 }
+
+-- Autodesk Fusion (Wine, ~/.local/share/Autodesk-Unofficial): its palettes
+-- (Browser, Comments, toasts) and dialogs are separate floating X11 windows.
+-- Strip the floating-window chrome so they read as part of the main window.
+hl.window_rule {
+  name = "fusion_panels",
+  match = {
+    class = "fusion360\\.exe",
+    float = true,
+  },
+  decorate = false,
+  border_size = 0,
+  no_shadow = true,
+  rounding = 0,
+  no_anim = true,
+  no_blur = true,
+  no_dim = true,
+}

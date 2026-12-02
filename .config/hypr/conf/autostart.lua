@@ -2,6 +2,12 @@ local pref = require("conf.pref")
 local SCRIPTS = os.getenv("HOME") .. "/.config/hypr/scripts"
 
 hl.on("hyprland.start", function()
+    -- The systemd user manager (and xdg-desktop-portal with it) outlives a
+    -- Hyprland session. A frontend activated while no Wayland session existed
+    -- never exports ScreenCast, so screen sharing silently breaks. Re-import the
+    -- env and restart the frontend so it picks up xdph on every login.
+    hl.exec_cmd("sh -c 'dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP HYPRLAND_INSTANCE_SIGNATURE && systemctl --user restart xdg-desktop-portal'")
+
     hl.exec_cmd("xrandr --output DP-1 --primary")
 
     hl.exec_cmd("/usr/lib/polkit-kde-authentication-agent-1")
