@@ -40,6 +40,7 @@ BINS = 128              # columns of the per-row signature
 MAX_HEIGHT = 30000
 EQUAL_ROW = 1.0         # mean |diff| below which two signature rows are "the same"
 MATCH_LIMIT = 5.0       # mean |diff| over the overlap above which a shift is rejected
+TRIM = 0.75             # share of best-matching overlap rows the error is taken over
 MIN_OVERLAP = 24
 PREVIEW_WIDTH = 320
 
@@ -52,6 +53,15 @@ def signature(img):
 
 def row_diff(a, b, cols):
     return np.abs(a[:, cols] - b[:, cols]).mean(axis=1)
+
+
+def overlap_error(a, b):
+    """Mean row difference over the best TRIM of the rows: a hover highlight,
+    an animation or a header that turned sticky changes a band of rows, and
+    must not outweigh the rest of the overlap."""
+    rows = np.abs(a - b).mean(axis=1)
+    keep = max(1, int(rows.size * TRIM))
+    return np.partition(rows, keep - 1)[:keep].mean()
 
 
 class Stitcher:
@@ -132,7 +142,7 @@ class Stitcher:
         for s in shifts:
             if hb - abs(s) < MIN_OVERLAP:
                 continue
-            err = (np.abs(p[s:] - n[:hb - s]) if s >= 0 else np.abs(p[:hb + s] - n[-s:])).mean()
+            err = overlap_error(p[s:], n[:hb - s]) if s >= 0 else overlap_error(p[:hb + s], n[-s:])
             if best_err is None or err < best_err - 0.05 or (
                     abs(err - best_err) <= 0.05 and abs(s - self.last_shift) < abs(best - self.last_shift)):
                 best, best_err = s, err

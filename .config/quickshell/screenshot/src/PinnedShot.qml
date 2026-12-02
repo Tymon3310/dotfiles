@@ -3,7 +3,7 @@ import Quickshell
 import Quickshell.Wayland
 
 // A screenshot kept floating above the windows: drag to move, wheel to
-// zoom, Ctrl+wheel for opacity, Escape, middle click or ✕ to close.
+// zoom, Ctrl+wheel for opacity, Escape, middle click or the close button to close.
 // The surface covers the whole screen and takes input only on the image:
 // a surface that moved itself under the pointer would get pointer
 // positions relative to wherever the compositor had it, and lag behind.
@@ -111,9 +111,10 @@ PanelWindow {
 
             Text {
                 anchors.centerIn: parent
-                text: "✕"
+                text: "󰅖"
                 color: Theme.text
-                font.pixelSize: 11
+                font.family: Theme.fontMono
+                font.pixelSize: 13
             }
 
             MouseArea {

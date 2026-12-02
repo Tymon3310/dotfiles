@@ -104,7 +104,7 @@ Scope {
 
     // Recording is single-target only: drop any multi-selection.
     onModeChanged: {
-        windowGridOpen = false
+        gridOpen = false
         if (mode === "record") {
             selectedWindows = []
             selectedScreens = []
@@ -113,7 +113,8 @@ Scope {
             annotating = false
     }
     readonly property int windowMultiSelectCount: root.selectedWindows.length
-    property bool windowGridOpen: false
+    // Tab: every window (window mode) or every workspace (screen mode).
+    property bool gridOpen: false
 
     property real selectionX: Math.min(globalStartX, globalEndX)
     property real selectionY: Math.min(globalStartY, globalEndY)
@@ -643,19 +644,19 @@ Scope {
     property string annotateColor: "#ff453a"
     property int annotateWidth: 4
     readonly property var annotateTools: [
-        { id: "select", glyph: "↖", label: "Select / move", key: "V" },
-        { id: "pen", glyph: "✎", label: "Pen", key: "P" },
-        { id: "highlighter", glyph: "▍", label: "Highlighter", key: "H" },
-        { id: "line", glyph: "╱", label: "Line", key: "L" },
-        { id: "arrow", glyph: "↗", label: "Arrow", key: "A" },
-        { id: "rect", glyph: "▭", label: "Rectangle", key: "R" },
-        { id: "fill", glyph: "▬", label: "Filled box", key: "F" },
-        { id: "ellipse", glyph: "◯", label: "Ellipse", key: "E" },
-        { id: "text", glyph: "T", label: "Text", key: "T" },
-        { id: "counter", glyph: "①", label: "Number", key: "N" },
-        { id: "spotlight", glyph: "◐", label: "Spotlight", key: "S" },
-        { id: "blur", glyph: "▒", label: "Blur", key: "B" },
-        { id: "cover", glyph: "■", label: "Cover", key: "X" }
+        { id: "select", glyph: "󰆿", label: "Select / move", key: "V" },
+        { id: "pen", glyph: "󰲶", label: "Pen", key: "P" },
+        { id: "highlighter", glyph: "󰙒", label: "Highlighter", key: "H" },
+        { id: "line", glyph: "󰕞", label: "Line", key: "L" },
+        { id: "arrow", glyph: "󰁜", label: "Arrow", key: "A" },
+        { id: "rect", glyph: "󰹟", label: "Rectangle", key: "R" },
+        { id: "fill", glyph: "󰹞", label: "Filled box", key: "F" },
+        { id: "ellipse", glyph: "󰺡", label: "Ellipse", key: "E" },
+        { id: "text", glyph: "󰊄", label: "Text", key: "T" },
+        { id: "counter", glyph: "󰲡", label: "Number", key: "N" },
+        { id: "spotlight", glyph: "󰉄", label: "Spotlight", key: "S" },
+        { id: "blur", glyph: "󰂵", label: "Blur", key: "B" },
+        { id: "cover", glyph: "󰝤", label: "Cover", key: "X" }
     ]
     // 1-8 keep picking the tools they always did.
     readonly property var digitTools: ["pen", "highlighter", "line", "arrow", "rect", "ellipse", "blur", "cover"]
@@ -937,22 +938,54 @@ Scope {
             root.ready = true
             const items = wins.map(w => {
                 const source = results[String(w.address).replace(/^0x/, "")] || ""
-                return { x: w.x, y: w.y, width: w.width, height: w.height, source: source }
+                return { x: w.x, y: w.y, width: w.width, height: w.height, source: source, workspace: w.workspace }
             })
-            root.finishItems(items, openEditor)
+            root.finishItems(root.arrangeAcrossWorkspaces(items), openEditor)
         })
     }
 
-    // magick arguments that build the picture of `items` inside `r`.
+    // Windows picked from several workspaces of one monitor share screen
+    // coordinates and would cover each other: such a selection is laid out
+    // side by side instead, one workspace after another, each keeping its
+    // own arrangement. `cropX/Y` keep where they are on screen.
+    function arrangeAcrossWorkspaces(items): var {
+        const groups = []
+        for (const it of items) {
+            let g = groups.find(g => g.workspace === it.workspace)
+            if (!g)
+                groups.push(g = { workspace: it.workspace, items: [] })
+            g.items.push(it)
+        }
+        const overlap = (a, b) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
+        const clash = groups.some((g, i) => groups.some((h, j) => j > i && g.items.some(a => h.items.some(b => overlap(a, b)))))
+        if (!clash)
+            return items
+        const out = []
+        let left = 0
+        for (const g of groups) {
+            const b = root.boundsOf(g.items)
+            for (const it of g.items)
+                out.push(Object.assign({}, it, { x: left + it.x - b.x, y: it.y - b.y, cropX: it.x, cropY: it.y }))
+            left += b.width + 40
+        }
+        return out
+    }
+
+    // magick arguments that build the picture of `items` inside `r`. An
+    // item with `cover` fills its box like a wallpaper, cropping the excess.
     function composeArgs(items, r): var {
         const args = ["-size", `${Math.round(r.width)}x${Math.round(r.height)}`, "xc:none"]
         for (const item of items) {
             const w = Math.round(item.width)
             const h = Math.round(item.height)
-            if (item.source)
+            const cx = item.cropX !== undefined ? item.cropX : item.x
+            const cy = item.cropY !== undefined ? item.cropY : item.y
+            if (item.source && item.cover)
+                args.push("(", item.source, "-resize", `${w}x${h}^`, "-gravity", "center", "-extent", `${w}x${h}`, "+gravity", ")")
+            else if (item.source)
                 args.push("(", item.source, "-resize", `${w}x${h}!`, ")")
             else
-                args.push("(", root.tempPath, "-crop", `${w}x${h}+${Math.round(item.x - root.minScreenX)}+${Math.round(item.y - root.minScreenY)}`, "+repage", ")")
+                args.push("(", root.tempPath, "-crop", `${w}x${h}+${Math.round(cx - root.minScreenX)}+${Math.round(cy - root.minScreenY)}`, "+repage", ")")
             args.push("-geometry", `+${Math.round(item.x - r.x)}+${Math.round(item.y - r.y)}`, "-composite")
         }
         return args
@@ -971,11 +1004,68 @@ Scope {
 
     function finishItems(items, openEditor): void {
         const r = root.boundsOf(items)
+        if (openEditor && items.some(it => it.cropX !== undefined)) {
+            // Laid out away from the screen: edit the composed picture.
+            const path = `/tmp/quickshell-screenshot-${root.captureStamp}-layout.png`
+            root.windowFiles = root.windowFiles.concat([path])
+            root.ready = false
+            composeJob.path = path
+            composeJob.size = Qt.size(r.width, r.height)
+            composeJob.command = ["magick"].concat(root.composeArgs(items, r), [path])
+            composeJob.running = true
+            return
+        }
         if (openEditor) {
             root.startAnnotating(r.x, r.y, r.width, r.height, items)
             return
         }
         root.exportImage(root.composeArgs(items, r), false, null)
+    }
+
+    Process {
+        id: composeJob
+        property string path: ""
+        property size size
+        onExited: code => {
+            root.ready = true
+            if (code === 0)
+                root.startImageEditor(path, size.width, size.height)
+            else
+                root.exitTool()
+        }
+    }
+
+    // A workspace, shown or not: a shown one is cut from its frozen
+    // monitor; a hidden one is rebuilt from the wallpaper and its windows'
+    // own buffers, each where it sits (layer surfaces like the bar aren't
+    // there). `monitor` and `clients` are hyprctl JSON entries.
+    function captureWorkspace(monitor, clients, wallpaper, shown, openEditor): void {
+        const rotated = monitor.transform % 2 === 1
+        const w = (rotated ? monitor.height : monitor.width) / monitor.scale
+        const h = (rotated ? monitor.width : monitor.height) / monitor.scale
+        root.gridOpen = false
+        if (shown) {
+            root.processScreenshot(monitor.x, monitor.y, w, h, openEditor)
+            return
+        }
+        if (!root.ready)
+            return
+        const wins = clients.slice().sort((a, b) => (a.floating ? 1 : 0) - (b.floating ? 1 : 0))
+        root.ready = false
+        root.captureWindowImages(wins, results => {
+            root.ready = true
+            const items = wallpaper ? [{ x: monitor.x, y: monitor.y, width: w, height: h, source: wallpaper, cover: true }] : []
+            for (const c of wins) {
+                const source = results[String(c.address).replace(/^0x/, "")]
+                if (source)
+                    items.push({ x: c.at[0], y: c.at[1], width: c.size[0], height: c.size[1], source: source })
+            }
+            if (items.length === 0) {
+                root.exitTool()
+                return
+            }
+            root.finishItems(items, openEditor)
+        })
     }
 
     readonly property string picturesDir: Quickshell.env("SCREENSHOT_DIR") || Quickshell.env("XDG_SCREENSHOTS_DIR") || Quickshell.env("XDG_PICTURES_DIR") || (Quickshell.env("HOME") + "/Pictures")
@@ -1066,7 +1156,7 @@ Scope {
 
     Timer {
         id: scrollTimer
-        interval: 150
+        interval: 60
         repeat: true
         running: root.scrolling && scrollProcess.running && !root._scrollClosing
         triggeredOnStart: true

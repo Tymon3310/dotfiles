@@ -126,14 +126,14 @@ FreezeScreen {
 
             switch (event.key) {
             case Qt.Key_Tab:
-                if (freezeWindow.controller.mode === "window") {
-                    freezeWindow.controller.windowGridOpen = !freezeWindow.controller.windowGridOpen
+                if (freezeWindow.controller.mode === "window" || freezeWindow.controller.mode === "screen") {
+                    freezeWindow.controller.gridOpen = !freezeWindow.controller.gridOpen
                     event.accepted = true
                 }
                 break
             case Qt.Key_Escape:
-                if (freezeWindow.controller.windowGridOpen) {
-                    freezeWindow.controller.windowGridOpen = false
+                if (freezeWindow.controller.gridOpen) {
+                    freezeWindow.controller.gridOpen = false
                     event.accepted = true
                     break
                 }
@@ -212,6 +212,14 @@ FreezeScreen {
                     event.accepted = true
                     break
                 }
+                if (freezeWindow.controller.mode === "window" && freezeWindow.controller.selectedWindows.length > 0) {
+                    freezeWindow.controller.gridOpen = false
+                    freezeWindow.controller.processScreenshot(0, 0, 0, 0, (event.modifiers & Qt.ShiftModifier) !== 0)
+                    event.accepted = true
+                    break
+                }
+                if (freezeWindow.controller.gridOpen)
+                    break
                 // fall through
             case Qt.Key_Space:
                 if (freezeWindow.controller.mode === "screen" || freezeWindow.controller.mode === "record") {
@@ -250,7 +258,13 @@ FreezeScreen {
 
         WindowGrid {
             controller: freezeWindow.controller
-            visible: freezeWindow.controller.windowGridOpen
+            visible: freezeWindow.controller.gridOpen && freezeWindow.controller.mode === "window"
+                && freezeWindow.modelData === freezeWindow.controller.primaryScreen
+        }
+
+        WorkspaceGrid {
+            controller: freezeWindow.controller
+            visible: freezeWindow.controller.gridOpen && freezeWindow.controller.mode === "screen"
                 && freezeWindow.modelData === freezeWindow.controller.primaryScreen
         }
 

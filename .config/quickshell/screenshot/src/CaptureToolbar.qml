@@ -283,7 +283,7 @@ Rectangle {
 
                     Text {
                         visible: bottomNotch.controller.mode === "window" || bottomNotch.controller.mode === "screen"
-                        text: bottomNotch.controller.mode === "window" ? "Ctrl+click multi · Tab all windows" : "Ctrl+click to multi-select"
+                        text: bottomNotch.controller.mode === "window" ? "Ctrl+click multi · Tab all windows" : "Ctrl+click multi · Tab all workspaces"
                         color: Theme.textMuted
                         font.family: Theme.fontFamily
                         font.pixelSize: Theme.fontSizeLabel

@@ -282,6 +282,7 @@ Item {
                         width: modelData.width
                         height: modelData.height
                         source: "file://" + modelData.source
+                        fillMode: modelData.cover ? Image.PreserveAspectCrop : Image.Stretch
                         asynchronous: true
                         smooth: true
                     }
@@ -483,12 +484,57 @@ Item {
     MouseArea {
         id: drawArea
         anchors.fill: parent
-        cursorShape: annot.ctrl.annotateTool === "select" ? (annot.moveFrom ? Qt.ClosedHandCursor : Qt.ArrowCursor)
-            : annot.ctrl.annotateTool === "text" ? Qt.IBeamCursor : Qt.CrossCursor
+        readonly property string tool: annot.ctrl.annotateTool
+        readonly property bool brush: tool === "pen" || tool === "highlighter"
+        readonly property bool overImage: containsMouse && mouseX >= annot.vx && mouseX <= annot.vx + annot.vw
+            && mouseY >= annot.vy && mouseY <= annot.vy + annot.vh
+        property bool overMark: false
+        cursorShape: panFrom ? Qt.ClosedHandCursor
+            : tool === "select" ? (annot.moveFrom ? Qt.ClosedHandCursor : overMark ? Qt.SizeAllCursor : Qt.ArrowCursor)
+            : !overImage ? Qt.ArrowCursor
+            : tool === "text" ? Qt.IBeamCursor
+            : brush ? Qt.BlankCursor
+            : Qt.CrossCursor
         acceptedButtons: Qt.LeftButton | Qt.MiddleButton
         hoverEnabled: true
 
         property var panFrom: null
+
+        // The pen and highlighter show their stroke instead of a pointer.
+        Rectangle {
+            readonly property real size: Math.max(10, annot.ctrl.annotateWidth * (drawArea.tool === "highlighter" ? 4 : 1) * annot.zoom)
+            visible: drawArea.brush && drawArea.overImage && !drawArea.panFrom
+            x: drawArea.mouseX - size / 2
+            y: drawArea.mouseY - size / 2
+            width: size
+            height: size
+            radius: size / 2
+            color: {
+                if (drawArea.tool !== "highlighter")
+                    return "transparent"
+                const c = Qt.color(annot.ctrl.annotateColor)
+                return Qt.rgba(c.r, c.g, c.b, 0.4)
+            }
+            border.color: Qt.rgba(0, 0, 0, 0.6)
+            border.width: 1
+
+            Rectangle {
+                anchors.fill: parent
+                anchors.margins: 1
+                radius: width / 2
+                color: "transparent"
+                border.color: drawArea.tool === "highlighter" ? "transparent" : annot.ctrl.annotateColor
+                border.width: 1.5
+            }
+
+            Rectangle {
+                anchors.centerIn: parent
+                width: 2
+                height: 2
+                radius: 1
+                color: Qt.rgba(1, 1, 1, 0.9)
+            }
+        }
 
         function inViewport(mouse) {
             return mouse.x >= annot.vx && mouse.x <= annot.vx + annot.vw && mouse.y >= annot.vy && mouse.y <= annot.vy + annot.vh
@@ -536,6 +582,10 @@ Item {
         }
 
         onPositionChanged: mouse => {
+            if (!pressed && tool === "select") {
+                const s = annot.toSource(mouse.x, mouse.y)
+                overMark = overImage && annot.markAt(s[0], s[1]) >= 0
+            }
             if (panFrom) {
                 annot.ctrl.panEditorTo(panFrom.ox - (mouse.x - panFrom.x) / annot.zoom, panFrom.oy - (mouse.y - panFrom.y) / annot.zoom)
                 return
@@ -750,8 +800,8 @@ Item {
                         anchors.centerIn: parent
                         text: parent.modelData.glyph
                         color: parent.active ? Theme.accentText : Theme.text
-                        font.pixelSize: 15
-                        font.weight: Font.DemiBold
+                        font.family: Theme.fontMono
+                        font.pixelSize: 17
                     }
 
                     MouseArea {
@@ -833,11 +883,11 @@ Item {
 
             Repeater {
                 model: [
-                    { glyph: "↶", tip: "Undo  Ctrl+Z", enabled: annot.ctrl.undoStack.length > 0, action: () => annot.ctrl.undoAnnotation() },
-                    { glyph: "↷", tip: "Redo  Ctrl+Shift+Z", enabled: annot.ctrl.redoStack.length > 0, action: () => annot.ctrl.redoAnnotation() },
-                    { glyph: "📌", tip: "Pin to screen  Ctrl+P", enabled: annot.ctrl.isLoadedDynamically, action: () => annot.ctrl.finishAnnotation("pin") },
-                    { glyph: "⧉", tip: "Copy  Enter", enabled: true, action: () => annot.ctrl.finishAnnotation("copy") },
-                    { glyph: "⤓", tip: "Save + copy  Ctrl+S", enabled: true, action: () => annot.ctrl.finishAnnotation("save") }
+                    { glyph: "󰕌", tip: "Undo  Ctrl+Z", enabled: annot.ctrl.undoStack.length > 0, action: () => annot.ctrl.undoAnnotation() },
+                    { glyph: "󰑎", tip: "Redo  Ctrl+Shift+Z", enabled: annot.ctrl.redoStack.length > 0, action: () => annot.ctrl.redoAnnotation() },
+                    { glyph: "󰤱", tip: "Pin to screen  Ctrl+P", enabled: annot.ctrl.isLoadedDynamically, action: () => annot.ctrl.finishAnnotation("pin") },
+                    { glyph: "󰆏", tip: "Copy  Enter", enabled: true, action: () => annot.ctrl.finishAnnotation("copy") },
+                    { glyph: "󰆓", tip: "Save + copy  Ctrl+S", enabled: true, action: () => annot.ctrl.finishAnnotation("save") }
                 ]
 
                 Rectangle {
@@ -852,7 +902,8 @@ Item {
                         anchors.centerIn: parent
                         text: parent.modelData.glyph
                         color: Theme.text
-                        font.pixelSize: 15
+                        font.family: Theme.fontMono
+                        font.pixelSize: 17
                     }
 
                     MouseArea {

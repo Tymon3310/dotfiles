@@ -4,8 +4,9 @@ import Quickshell.Io
 import Quickshell.Wayland
 
 // Window mode, Tab: every window on every workspace, each previewed from
-// its own buffer. Click captures it, Shift+click opens it in the editor.
-// Apps that stop drawing while hidden show their last frame.
+// its own buffer. Click captures it, Shift+click opens it in the editor,
+// Ctrl+click picks several (Enter captures them). Apps that stop drawing
+// while hidden show their last frame.
 Item {
     id: root
 
@@ -13,8 +14,14 @@ Item {
     property var windows: []
 
     anchors.fill: parent
-    visible: controller.windowGridOpen
     z: 30
+
+    function infoOf(c) {
+        return {
+            address: c.address, x: c.at[0], y: c.at[1], width: c.size[0], height: c.size[1],
+            title: c.title || "", class: c.class || "", workspace: c.workspace.id
+        }
+    }
 
     onVisibleChanged: if (visible) query.running = true
 
@@ -42,7 +49,7 @@ Item {
 
         MouseArea {
             anchors.fill: parent
-            onClicked: root.controller.windowGridOpen = false
+            onClicked: root.controller.gridOpen = false
             onWheel: wheel => flick.flick(0, wheel.angleDelta.y * 8)
         }
     }
@@ -51,7 +58,7 @@ Item {
         id: heading
         anchors.horizontalCenter: parent.horizontalCenter
         y: 60
-        text: "All windows · click to capture · Shift+click to edit · Tab or Esc to go back"
+        text: "All windows · click to capture · Ctrl+click to pick several · Shift+click to edit · Tab or Esc to go back"
         color: Theme.textMuted
         font.family: Theme.fontFamily
         font.pixelSize: Theme.fontSizeSmall
@@ -64,7 +71,7 @@ Item {
         anchors.top: heading.bottom
         anchors.topMargin: 24
         anchors.bottom: parent.bottom
-        anchors.bottomMargin: 110
+        anchors.bottomMargin: 130
         width: columns * 340
         contentHeight: grid.height
         clip: true
@@ -80,6 +87,7 @@ Item {
                 Rectangle {
                     id: card
                     required property var modelData
+                    readonly property bool picked: root.controller.selectedWindows.some(w => w.address === modelData.address)
                     readonly property var toplevel: {
                         const addr = String(modelData.address).replace(/^0x/, "")
                         const t = Hyprland.toplevels.values.find(t => t.address === addr)
@@ -88,9 +96,9 @@ Item {
                     width: 320
                     height: 236
                     radius: Theme.radiusMedium
-                    color: area.containsMouse ? Theme.islandSurfaceHover : Theme.island
-                    border.color: area.containsMouse ? Theme.accent : Theme.islandBorder
-                    border.width: area.containsMouse ? 2 : 1
+                    color: area.containsMouse || picked ? Theme.islandSurfaceHover : Theme.island
+                    border.color: area.containsMouse || picked ? Theme.accent : Theme.islandBorder
+                    border.width: area.containsMouse || picked ? 2 : 1
 
                     // Opaque backing: translucent windows would show the screen.
                     Rectangle {
@@ -152,23 +160,81 @@ Item {
                         }
                     }
 
+                    Rectangle {
+                        visible: card.picked
+                        x: parent.width - width - 18
+                        y: 18
+                        width: 26
+                        height: 26
+                        radius: 13
+                        color: Theme.accent
+                        border.color: Theme.island
+                        border.width: 2
+
+                        Text {
+                            anchors.centerIn: parent
+                            text: "󰄬"
+                            color: Theme.accentText
+                            font.family: Theme.fontMono
+                            font.pixelSize: 15
+                        }
+                    }
+
                     MouseArea {
                         id: area
                         anchors.fill: parent
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
                         onClicked: mouse => {
-                            const c = card.modelData
-                            root.controller.windowGridOpen = false
-                            root.controller.selectedWindows = []
-                            root.controller.captureWindows([{
-                                address: c.address, x: c.at[0], y: c.at[1],
-                                width: c.size[0], height: c.size[1],
-                                title: c.title || "", class: c.class || ""
-                            }], (mouse.modifiers & Qt.ShiftModifier) !== 0)
+                            const ctrl = root.controller
+                            if (mouse.modifiers & Qt.ControlModifier) {
+                                ctrl.toggleWindowSelection(root.infoOf(card.modelData))
+                                return
+                            }
+                            const edit = (mouse.modifiers & Qt.ShiftModifier) !== 0
+                            // A plain click on a picked window captures the picks.
+                            const wins = card.picked ? ctrl.selectedWindows : [root.infoOf(card.modelData)]
+                            ctrl.gridOpen = false
+                            ctrl.selectedWindows = []
+                            ctrl.captureWindows(wins, edit)
                         }
                     }
                 }
+            }
+        }
+    }
+
+    // The picks so far.
+    Rectangle {
+        visible: root.controller.selectedWindows.length > 0
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: 120
+        width: pickRow.implicitWidth + 32
+        height: 40
+        radius: 20
+        color: Theme.island
+        border.color: Theme.islandBorder
+        border.width: 1
+
+        Row {
+            id: pickRow
+            anchors.centerIn: parent
+            spacing: 12
+
+            Text {
+                text: root.controller.selectedWindows.length === 1 ? "1 window picked" : `${root.controller.selectedWindows.length} windows picked`
+                color: Theme.text
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.fontSizeSmall
+                font.weight: Font.DemiBold
+            }
+
+            Text {
+                text: "Enter to capture · Shift+Enter to edit"
+                color: Theme.textMuted
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.fontSizeSmall
             }
         }
     }

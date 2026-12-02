@@ -173,11 +173,11 @@ PanelWindow {
 
             Repeater {
                 model: [
-                    { glyph: "✎", tip: "Edit", show: true, action: () => { root.editRequested(root.path, image.implicitWidth, image.implicitHeight); root.done() } },
-                    { glyph: "📌", tip: "Pin", show: true, action: () => { root.pinRequested(root.path, root.saved); root.done() } },
-                    { glyph: "⤓", tip: "Save", show: !root.saved, action: () => root.save() },
-                    { glyph: "🗑", tip: "Delete", show: true, action: () => root.discard() },
-                    { glyph: "✕", tip: "Close", show: true, action: () => root.dismiss() }
+                    { glyph: "󰲶", tip: "Edit", show: true, action: () => { root.editRequested(root.path, image.implicitWidth, image.implicitHeight); root.done() } },
+                    { glyph: "󰤱", tip: "Pin", show: true, action: () => { root.pinRequested(root.path, root.saved); root.done() } },
+                    { glyph: "󰆓", tip: "Save", show: !root.saved, action: () => root.save() },
+                    { glyph: "󰧧", tip: "Delete", show: true, action: () => root.discard() },
+                    { glyph: "󰅖", tip: "Close", show: true, action: () => root.dismiss() }
                 ].filter(a => a.show)
 
                 Rectangle {
@@ -193,7 +193,8 @@ PanelWindow {
                         anchors.centerIn: parent
                         text: parent.modelData.glyph
                         color: btn.containsMouse ? Theme.accentText : Theme.text
-                        font.pixelSize: 14
+                        font.family: Theme.fontMono
+                        font.pixelSize: 16
                     }
 
                     MouseArea {

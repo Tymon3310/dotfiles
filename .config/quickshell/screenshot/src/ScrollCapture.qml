@@ -110,12 +110,12 @@ Item {
                     model: [
                         { label: "Done", tip: "Copy and save", accent: true, action: () => root.controller.finishScrollCapture(false) },
                         { label: "Edit", tip: "Open in the editor", accent: false, action: () => root.controller.finishScrollCapture(true) },
-                        { label: "✕", tip: "Cancel", accent: false, action: () => root.controller.exitTool() }
+                        { label: "󰅖", icon: true, tip: "Cancel", accent: false, action: () => root.controller.exitTool() }
                     ]
 
                     Rectangle {
                         required property var modelData
-                        width: modelData.label === "✕" ? 32 : (panelColumn.width - 32 - 12) / 2
+                        width: modelData.icon ? 32 : (panelColumn.width - 32 - 12) / 2
                         height: 30
                         radius: Theme.radiusSmall
                         color: modelData.accent ? (btn.containsMouse ? Theme.accentHover : Theme.accent)
@@ -127,8 +127,8 @@ Item {
                             anchors.centerIn: parent
                             text: parent.modelData.label
                             color: parent.modelData.accent ? Theme.accentText : Theme.text
-                            font.family: Theme.fontFamily
-                            font.pixelSize: Theme.fontSizeSmall
+                            font.family: parent.modelData.icon ? Theme.fontMono : Theme.fontFamily
+                            font.pixelSize: parent.modelData.icon ? 16 : Theme.fontSizeSmall
                             font.weight: Font.DemiBold
                         }
 

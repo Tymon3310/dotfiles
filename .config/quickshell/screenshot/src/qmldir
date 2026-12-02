@@ -11,3 +11,4 @@ ShotPreview 1.0 ShotPreview.qml
 PinnedShot 1.0 PinnedShot.qml
 WindowGrid 1.0 WindowGrid.qml
 ScrollCapture 1.0 ScrollCapture.qml
+WorkspaceGrid 1.0 WorkspaceGrid.qml
