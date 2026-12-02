@@ -23,3 +23,6 @@ hyexec() {
     cmd=${cmd//\"/\\\"}
     hyprctl eval "hl.dispatch(hl.dsp.exec_cmd(\"$cmd\"))"
 }
+
+alias claude2='CLAUDE_CONFIG_DIR=$HOME/.claude-acc2 claude'
+

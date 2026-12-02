@@ -89,9 +89,13 @@ if [[ -s $NVM_DIR/nvm.sh ]]; then
     }
 fi
 
-export GOROOT=/usr/local/go
+# Only a manual tarball install needs GOROOT; Arch's go finds its own.
+if [[ -d /usr/local/go ]]; then
+    export GOROOT=/usr/local/go
+    path=($path $GOROOT/bin)
+fi
 export GOPATH=$HOME/go
-path=($path $GOROOT/bin $GOPATH/bin)
+path=($path $GOPATH/bin)
 
 path=($path "$HOME/.wakatime")
 
