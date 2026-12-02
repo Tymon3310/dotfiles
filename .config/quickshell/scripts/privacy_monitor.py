@@ -63,44 +63,70 @@ def read_burst(stream):
         return None
 
 
-def main():
-    devices = set(glob.glob(DEVICES))
-    last = report(devices, None)
-    if not devices:
-        # Fallback polling if no devices at startup or inotifywait not available
-        while True:
-            time.sleep(3)
-            devices = set(glob.glob(DEVICES))
-            last = report(devices, last)
+def inotifywait(events, *paths):
+    return subprocess.Popen(
+        ["inotifywait", "-m", "-q", "-e", events, "--format", "%w%f %e", *paths],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        preexec_fn=die_with_parent,
+    )
 
-    try:
-        watch = subprocess.Popen(
-            ["inotifywait", "-m", "-q", "-e", "open,close", "--format", "%w %e", *sorted(devices)],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            preexec_fn=die_with_parent,
-        )
-    except FileNotFoundError:
-        # Fallback if inotifywait missing
-        while True:
-            time.sleep(2)
-            last = report(devices, last)
 
-    if watch.stdout is None:
-        return
-    stream = watch.stdout.fileno()
+def watch_devices(devices, last):
+    """Report holders of `devices` until a camera is added or removed."""
+    # /dev is watched separately (open/close there would fire for every
+    # /dev/null): a plugged-in camera is picked up, and removing a watched
+    # one restarts the watch instead of ending it.
+    uses = inotifywait("open,close", *sorted(devices))
+    hotplug = inotifywait("create,delete", "/dev")
     held = dict.fromkeys(devices, 0)
     seen = dict(held)
     pending = b""
-    while (burst := read_burst(stream)) is not None:
-        *lines, pending = (pending + burst).split(b"\n")
-        for line in lines:
-            device, _, events = line.decode(errors="replace").partition(" ")
-            if device in held:
-                held[device] += 1 if events.startswith("OPEN") else -1
-        if held != seen:
-            seen = dict(held)
+    try:
+        while True:
+            ready = select.select([uses.stdout, hotplug.stdout], [], [])[0]
+            if hotplug.stdout in ready:
+                data = os.read(hotplug.stdout.fileno(), 4096)
+                if not data or b"/dev/video" in data:
+                    return last
+            if uses.stdout in ready:
+                burst = read_burst(uses.stdout.fileno())
+                if burst is None:
+                    return last
+                *lines, pending = (pending + burst).split(b"\n")
+                for line in lines:
+                    path, _, events = line.decode(errors="replace").partition(" ")
+                    if path in held:
+                        held[path] += 1 if events.startswith("OPEN") else -1
+                if held != seen:
+                    seen = dict(held)
+                    last = report(devices, last)
+    finally:
+        for proc in (uses, hotplug):
+            proc.kill()
+            proc.wait()
+
+
+def main():
+    last = None
+    while True:
+        devices = set(glob.glob(DEVICES))
+        if not devices:
+            # No camera: nothing can hold one, so skip the /proc scan.
+            if last != []:
+                print(json.dumps({"camera": []}), flush=True)
+                last = []
+            time.sleep(3)
+            continue
+        last = report(devices, last)
+        try:
+            last = watch_devices(devices, last)
+        except FileNotFoundError:
+            # No inotifywait: poll instead.
+            time.sleep(2)
             last = report(devices, last)
+            continue
+        time.sleep(SETTLE)
 
 
 if __name__ == "__main__":

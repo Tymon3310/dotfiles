@@ -96,7 +96,7 @@ def main():
             print("Error: Client ID and Client Secret cannot be empty.")
             sys.exit(1)
             
-        with open(CONFIG_PATH, "w") as f:
+        with os.fdopen(os.open(CONFIG_PATH, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
             json.dump({"client_id": client_id, "client_secret": client_secret}, f, indent=4)
         try:
             os.chmod(CONFIG_PATH, 0o600)
@@ -168,7 +168,7 @@ def main():
             "created_at": int(time.time())
         }
         
-        with open(TOKENS_PATH, "w") as f:
+        with os.fdopen(os.open(TOKENS_PATH, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
             json.dump(tokens, f, indent=4)
         try:
             os.chmod(TOKENS_PATH, 0o600)

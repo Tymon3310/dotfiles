@@ -57,9 +57,18 @@ Singleton {
     property var cameraHolders: []
     readonly property bool cameraActive: root.cameraHolders.length > 0
 
+    readonly property Timer cameraRestart: Timer {
+        interval: 5000
+        onTriggered: root.cameraProcess.running = true
+    }
+
     readonly property Process cameraProcess: Process {
         command: ["python3", "-u", Quickshell.shellPath("scripts/privacy_monitor.py")]
         running: true
+        onExited: {
+            root.cameraHolders = []
+            root.cameraRestart.restart()
+        }
 
         stdout: SplitParser {
             onRead: line => {
