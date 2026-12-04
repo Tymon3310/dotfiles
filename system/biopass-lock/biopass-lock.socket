@@ -1,0 +1,14 @@
+# Face unlock for lock screens that run as the user (Quickshell's). Biopass
+# 2.x keeps its data root-only, so biopass-helper only works as root; this
+# runs it for whoever connects. See biopass-lock.py.
+[Unit]
+Description=Biopass face check for user lock screens
+
+[Socket]
+ListenStream=/run/biopass-lock.sock
+SocketMode=0666
+Accept=yes
+MaxConnections=4
+
+[Install]
+WantedBy=sockets.target

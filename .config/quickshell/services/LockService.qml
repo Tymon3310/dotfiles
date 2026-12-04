@@ -90,10 +90,17 @@ Singleton {
 
     readonly property string currentUser: Quickshell.env("USER") || Quickshell.env("LOGNAME") || ""
 
+    // Biopass 2.x only runs as root, so the scan goes through the root
+    // socket from system/biopass-lock. Without it, the helper is run directly,
+    // which works on 1.x only.
+    readonly property string biopassSocket: "/run/biopass-lock.sock"
+    property bool biopassViaSocket: false
+
     readonly property Process biopassProbe: Process {
-        command: ["test", "-x", "/usr/bin/biopass-helper"]
+        command: ["sh", "-c", 'test -S "$1" && exit 10; test -x /usr/bin/biopass-helper', "sh", root.biopassSocket]
         onExited: (code, status) => {
-            root.biopassAvailable = (code === 0)
+            root.biopassViaSocket = (code === 10)
+            root.biopassAvailable = (code === 10 || code === 0)
         }
     }
 
@@ -111,7 +118,10 @@ Singleton {
     // Lock-screen wording for whichever biometrics biopass can use here.
     readonly property string biometricPrompt: root.fingerprintAvailable ? "face or fingerprint" : "face"
 
-    onLockedChanged: if (root.locked) root.fingerprintProbe.running = true
+    onLockedChanged: if (root.locked) {
+        root.fingerprintProbe.running = true
+        root.biopassProbe.running = true
+    }
 
     Component.onCompleted: {
         biopassProbe.running = true
@@ -119,27 +129,50 @@ Singleton {
         root.loadXray()
     }
 
+    function biopassStarted(): void {
+        root.biopassStarting = false
+        root.biopassRunning = true
+        root.biopassFailed = false
+    }
+
+    function biopassFinished(matched: bool): void {
+        root.biopassStarting = false
+        root.biopassRunning = false
+        if (matched) {
+            root.biopassVerified = true
+            root.biopassFailed = false
+            root.release()
+        } else if (root.locked && !root.leaving && !root.authenticating) {
+            root.biopassFailed = true
+        }
+    }
+
     readonly property Process biopassAuth: Process {
         command: ["/usr/bin/biopass-helper", "auth", "-u", root.currentUser, "--service", "login"]
+        onStarted: root.biopassStarted()
+        onExited: (code, status) => root.biopassFinished(code === 0)
+    }
 
-        onStarted: {
-            root.biopassStarting = false
-            root.biopassRunning = true
-            root.biopassFailed = false
-        }
-
-        onExited: (code, status) => {
-            root.biopassStarting = false
-            root.biopassRunning = false
-            if (code === 0) {
-                root.biopassVerified = true
-                root.biopassFailed = false
-                root.release()
-            } else {
-                if (root.locked && !root.leaving && !root.authenticating) {
-                    root.biopassFailed = true
-                }
+    // Replies "ok" or "fail", then hangs up; closing it first cancels the scan.
+    readonly property Socket biopassConnection: Socket {
+        property bool answered: false
+        path: root.biopassSocket
+        parser: SplitParser {
+            onRead: line => {
+                root.biopassConnection.answered = true
+                Qt.callLater(() => root.biopassConnection.connected = false)
+                root.biopassFinished(line.trim() === "ok")
             }
+        }
+        onConnectionStateChanged: {
+            if (connected)
+                root.biopassStarted()
+            else if (!answered && root.biopassRunning)
+                root.biopassFinished(false)
+        }
+        onError: {
+            if (!answered && !root.biopassRunning && root.biopassStarting)
+                root.biopassFinished(false)
         }
     }
 
@@ -154,15 +187,22 @@ Singleton {
         // a process spawn (UI stall) mid-animation, and the camera again.
         root.biopassStarting = true
         root.biopassFailed = false
-        biopassAuth.running = true
+        if (root.biopassViaSocket) {
+            biopassConnection.answered = false
+            biopassConnection.connected = true
+        } else {
+            biopassAuth.running = true
+        }
     }
 
     function cancelBiopass(): void {
-        if (biopassAuth.running) {
-            biopassAuth.running = false
-        }
+        // Flag first, so the hang-up below doesn't count as a failed scan.
         root.biopassRunning = false
         root.biopassStarting = false
+        if (biopassAuth.running)
+            biopassAuth.running = false
+        if (biopassConnection.connected)
+            biopassConnection.connected = false
     }
 
 

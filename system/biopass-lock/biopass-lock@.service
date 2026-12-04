@@ -1,0 +1,15 @@
+[Unit]
+Description=Biopass face check for a lock screen
+CollectMode=inactive-or-failed
+
+[Service]
+ExecStart=/usr/local/libexec/biopass-lock
+StandardInput=socket
+StandardOutput=journal
+StandardError=journal
+RuntimeMaxSec=60
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=-/var/log/biopass

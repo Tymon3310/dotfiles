@@ -107,6 +107,16 @@ fi
 echo "Configuring PAM (/etc/pam.d/sddm) with biopass face unlock and faillock protection..."
 install -m 644 -v "$DOTFILES_DIR/sddm/etc/pam.d/sddm" /etc/pam.d/sddm
 
+# Biopass 2.x reads only its root-owned store, and the Quickshell lock screen
+# reaches it through a root socket.
+if [ -n "${SUDO_USER:-}" ] && [ -x /usr/bin/biopass-migrate ] \
+    && [ ! -d "/var/lib/biopass/users/$(id -u "$SUDO_USER")" ]; then
+    echo "Moving $SUDO_USER's Biopass data into /var/lib/biopass..."
+    biopass-migrate --user "$SUDO_USER" --keep || true
+fi
+echo "Installing the lock screen's face check socket..."
+"$DOTFILES_DIR/system/biopass-lock/install.sh"
+
 if id sddm >/dev/null 2>&1; then
     echo "Ensuring sddm user has access to camera (video group)..."
     usermod -aG video sddm || true

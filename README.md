@@ -41,6 +41,7 @@ To apply the custom nocturne SDDM theme, camera face unlock (`biopass`), and the
 sudo ./install_sddm.sh
 ```
 
+- The Quickshell lock screen's face unlock runs through a root socket (`system/biopass-lock`), since Biopass 2.x only scans as root.
 - Test the greeter: `sddm-greeter-qt6 --test-mode --theme /usr/share/sddm/themes/nocturne`
 - Revert back anytime: `sudo ./system_backups/restore_sddm_backup.sh`
 
