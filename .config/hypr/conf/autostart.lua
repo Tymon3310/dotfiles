@@ -20,7 +20,9 @@ hl.on("hyprland.start", function()
     -- Hyprland closing each query socket logs a warning; HyprlandService is the
     -- only socket user, so muting the category hides nothing else.
     -- GEMINI_API_KEY lives only in ~/private/quickshell.env (not sourced by zsh).
-    hl.exec_cmd("sh -c \"[ -f \\\"$HOME/private/quickshell.env\\\" ] && . \\\"$HOME/private/quickshell.env\\\"; exec quickshell --log-rules 'quickshell.io.socket.warning=false'\"")
+    -- Something leaks fds while locked as a sleeping monitor reconnects; at the
+    -- default soft limit of 1024 that killed the lock screen within hours.
+    hl.exec_cmd("sh -c \"ulimit -n 65536; [ -f \\\"$HOME/private/quickshell.env\\\" ] && . \\\"$HOME/private/quickshell.env\\\"; exec quickshell --log-rules 'quickshell.io.socket.warning=false'\"")
     hl.exec_cmd("kbuildsycoca6 --noincremental")
     hl.exec_cmd("playerctld daemon")
     hl.exec_cmd("vicinae server")
