@@ -339,15 +339,22 @@ Scope {
         }
     }
 
+    // Prints the copy's real size: callers pass a size measured from a
+    // downscaled thumbnail, and the editor crops the export to it.
     Process {
         id: editCopy
         property string target: ""
+        stdout: StdioCollector { id: editCopySize }
         onExited: code => {
             if (code !== 0) {
                 root.exitTool()
                 return
             }
-            root.startImageEditor(target, root.editImageSize.width, root.editImageSize.height)
+            const [w, h] = editCopySize.text.trim().split(" ").map(Number)
+            if (w > 0 && h > 0)
+                root.startImageEditor(target, w, h)
+            else
+                root.startImageEditor(target, root.editImageSize.width, root.editImageSize.height)
         }
     }
 
@@ -1339,7 +1346,7 @@ Scope {
             if (root.editImagePath && !root.annotating) {
                 // The editor owns a copy: the thumbnail's file may go away.
                 const copy = `/tmp/quickshell-screenshot-${root.captureStamp}-edit.png`
-                editCopy.command = ["cp", root.editImagePath, copy]
+                editCopy.command = ["sh", "-c", 'cp "$1" "$2" && magick identify -format "%w %h" "$2"', "sh", root.editImagePath, copy]
                 editCopy.target = copy
                 editCopy.running = true
             } else if (pendingAction && pendingAction.windows) {

@@ -15,6 +15,15 @@ PanelWindow {
     // written to this file (PPM), so no grim run is needed.
     property string nativeCapturePath: ""
     signal nativeCaptured(bool ok)
+    // The capture is a screencopy of this same output, so anything drawn
+    // before its frame arrives (the pointer guides, toolbar) would be in it.
+    property bool nativeFrameTaken: false
+    readonly property bool showUi: root.nativeCapturePath === "" || root.nativeFrameTaken
+    Binding {
+        target: root.contentItem
+        property: "opacity"
+        value: root.showUi ? 1 : 0
+    }
     // Scrolling capture: show the live desktop and let the pointer through,
     // except over `inputItem`.
     property bool passThrough: false
@@ -93,6 +102,7 @@ PanelWindow {
                 if (!hasContent || root.nativeCapturePath === "" || root.frozen)
                     return
                 root.frozen = true
+                root.nativeFrameTaken = true
                 const ok = copyView.grabToImage(result => {
                     const saved = result.saveToFile(root.nativeCapturePath)
                     root.nativeCaptured(saved)

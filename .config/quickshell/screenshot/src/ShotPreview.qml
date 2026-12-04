@@ -1,7 +1,9 @@
 import QtQuick
+import QtQuick.Effects
 import Quickshell
 import Quickshell.Wayland
 import Quickshell.Hyprland
+import Quickshell.Widgets
 
 // The thumbnail after a capture, bottom-right of the focused screen:
 // click opens the image, dragging it up or left drops the file into
@@ -25,8 +27,14 @@ PanelWindow {
     }
     anchors { right: true; bottom: true }
     margins { right: 24; bottom: 24 }
-    implicitWidth: card.width + 40
-    implicitHeight: card.height + 40
+    readonly property bool hovered: hover.hovered || actionsHover.hovered
+    readonly property real actionsSpace: pill.height + 8
+    implicitWidth: Math.max(card.width, pill.width) + 40
+    implicitHeight: card.height + actionsSpace + 40
+    mask: Region {
+        item: card
+        Region { item: actions.shown ? actions : null }
+    }
     color: "transparent"
     exclusionMode: ExclusionMode.Ignore
     WlrLayershell.layer: WlrLayer.Overlay
@@ -59,7 +67,7 @@ PanelWindow {
     Timer {
         id: lifetime
         interval: 6000
-        running: !hover.hovered && !drag.active
+        running: !root.hovered && !drag.active
         onTriggered: root.dismiss()
     }
 
@@ -67,11 +75,17 @@ PanelWindow {
         id: card
         readonly property real maxW: 280
         readonly property real maxH: 190
+        // Enough for the rounded corners; a thinner shot sits in the middle.
+        readonly property real minW: 56
+        readonly property real minH: 56
         readonly property real ratio: image.implicitWidth > 0 ? image.implicitWidth / image.implicitHeight : 16 / 9
-        width: Math.round(ratio >= maxW / maxH ? maxW : maxH * ratio) + 12
-        height: Math.round(ratio >= maxW / maxH ? maxW / ratio : maxH) + 12
-        x: 20 + drag.dx
-        y: 20 + drag.dy
+        readonly property real fitW: Math.round(ratio >= maxW / maxH ? maxW : maxH * ratio)
+        readonly property real fitH: Math.round(ratio >= maxW / maxH ? maxW / ratio : maxH)
+        readonly property bool letterboxed: fitW < minW || fitH < minH
+        width: Math.max(minW, fitW)
+        height: Math.max(minH, fitH)
+        x: root.width - 20 - width + drag.dx
+        y: 20 + root.actionsSpace + drag.dy
         radius: Theme.radiusMedium + 4
         color: Theme.island
         border.color: Theme.islandBorder
@@ -83,17 +97,56 @@ PanelWindow {
         NumberAnimation { target: enter; property: "x"; to: 0; duration: 260; easing.type: Easing.OutCubic; running: true }
         Component.onCompleted: opacity = 1
 
-        Image {
-            id: image
+        ClippingRectangle {
             anchors.fill: parent
-            anchors.margins: 6
-            source: "file://" + root.path
-            fillMode: Image.PreserveAspectCrop
-            asynchronous: true
-            cache: false
-            smooth: true
-            mipmap: true
-            sourceSize.width: 600
+            radius: card.radius
+            color: "transparent"
+
+            // Behind a letterboxed shot: itself, blurred and dimmed.
+            Image {
+                id: backdrop
+                anchors.fill: parent
+                anchors.margins: -48
+                visible: false
+                source: card.letterboxed ? "file://" + root.path : ""
+                fillMode: Image.PreserveAspectCrop
+                asynchronous: true
+                cache: false
+                sourceSize.width: 200
+            }
+
+            // Larger than the card: the blur fades out toward its own edges.
+            MultiEffect {
+                anchors.fill: parent
+                anchors.margins: -48
+                visible: card.letterboxed
+                source: backdrop
+                blurEnabled: true
+                blur: 1
+                blurMax: 64
+                brightness: -0.35
+                saturation: -0.2
+            }
+
+            Image {
+                id: image
+                anchors.fill: parent
+                source: "file://" + root.path
+                fillMode: Image.PreserveAspectFit
+                asynchronous: true
+                cache: false
+                smooth: true
+                mipmap: true
+                sourceSize.width: 600
+            }
+        }
+
+        Rectangle {
+            anchors.fill: parent
+            radius: card.radius
+            color: "transparent"
+            border.color: Theme.islandBorder
+            border.width: 1
         }
 
         HoverHandler { id: hover }
@@ -158,51 +211,73 @@ PanelWindow {
             Drag.supportedActions: Qt.CopyAction
             Drag.mimeData: { "text/uri-list": "file://" + root.path + "\r\n" }
             Drag.imageSource: "file://" + root.path
+            // Otherwise the drag shows the image at full size.
+            Drag.imageSourceSize: Qt.size(Math.max(1, card.fitW), Math.max(1, card.fitH))
             Drag.onDragFinished: dropAction => { if (dropAction !== Qt.IgnoreAction) root.dismiss() }
         }
 
-        // Actions, on hover.
-        Row {
-            anchors.horizontalCenter: parent.horizontalCenter
-            anchors.bottom: parent.bottom
-            anchors.bottomMargin: 12
-            spacing: 6
-            opacity: hover.hovered && !drag.active ? 1 : 0
-            visible: opacity > 0
-            Behavior on opacity { NumberAnimation { duration: Theme.durationFast } }
+    }
 
-            Repeater {
-                model: [
-                    { glyph: "󰲶", tip: "Edit", show: true, action: () => { root.editRequested(root.path, image.implicitWidth, image.implicitHeight); root.done() } },
-                    { glyph: "󰤱", tip: "Pin", show: true, action: () => { root.pinRequested(root.path, root.saved); root.done() } },
-                    { glyph: "󰆓", tip: "Save", show: !root.saved, action: () => root.save() },
-                    { glyph: "󰧧", tip: "Delete", show: true, action: () => root.discard() },
-                    { glyph: "󰅖", tip: "Close", show: true, action: () => root.dismiss() }
-                ].filter(a => a.show)
+    // Actions float above the card, so they fit whatever its shape. The
+    // strip is part of the input region only while shown, and touches the
+    // card, so moving onto it keeps the hover.
+    Item {
+        id: actions
+        readonly property bool shown: root.hovered && !drag.active
+        x: Math.max(20, card.x + card.width - width)
+        y: card.y - height
+        width: pill.width
+        height: pill.height + 8
+        opacity: shown ? 1 : 0
+        visible: opacity > 0
+        Behavior on opacity { NumberAnimation { duration: Theme.durationFast } }
 
-                Rectangle {
-                    required property var modelData
-                    width: 32
-                    height: 32
-                    radius: 16
-                    color: btn.containsMouse ? Theme.accent : Theme.island
-                    border.color: Theme.islandBorder
-                    border.width: 1
+        HoverHandler { id: actionsHover }
 
-                    Text {
-                        anchors.centerIn: parent
-                        text: parent.modelData.glyph
-                        color: btn.containsMouse ? Theme.accentText : Theme.text
-                        font.family: Theme.fontMono
-                        font.pixelSize: 16
-                    }
+        Rectangle {
+            id: pill
+            width: buttons.width + 12
+            height: buttons.height + 12
+            radius: height / 2
+            color: Theme.island
+            border.color: Theme.islandBorder
+            border.width: 1
 
-                    MouseArea {
-                        id: btn
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: parent.modelData.action()
+            Row {
+                id: buttons
+                anchors.centerIn: parent
+                spacing: 4
+                Repeater {
+                    model: [
+                        { glyph: "󰲶", tip: "Edit", show: true, action: () => { root.editRequested(root.path, image.implicitWidth, image.implicitHeight); root.done() } },
+                        { glyph: "󰤱", tip: "Pin", show: true, action: () => { root.pinRequested(root.path, root.saved); root.done() } },
+                        { glyph: "󰆓", tip: "Save", show: !root.saved, action: () => root.save() },
+                        { glyph: "󰧧", tip: "Delete", show: true, action: () => root.discard() },
+                        { glyph: "󰅖", tip: "Close", show: true, action: () => root.dismiss() }
+                    ].filter(a => a.show)
+
+                    Rectangle {
+                        required property var modelData
+                        width: 32
+                        height: 32
+                        radius: 16
+                        color: btn.containsMouse ? Theme.accent : "transparent"
+
+                        Text {
+                            anchors.centerIn: parent
+                            text: parent.modelData.glyph
+                            color: btn.containsMouse ? Theme.accentText : Theme.text
+                            font.family: Theme.fontMono
+                            font.pixelSize: 16
+                        }
+
+                        MouseArea {
+                            id: btn
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: parent.modelData.action()
+                        }
                     }
                 }
             }
